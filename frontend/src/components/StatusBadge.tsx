@@ -6,6 +6,7 @@ const LABELS: Record<RunStatus | StepStatus, string> = {
   running: "執行中",
   done: "完成",
   failed: "失敗",
+  skipped: "未經過",
 };
 
 const CLASSES: Record<RunStatus | StepStatus, string> = {
@@ -14,6 +15,7 @@ const CLASSES: Record<RunStatus | StepStatus, string> = {
   running: "s-run",
   done: "s-done",
   failed: "s-fail",
+  skipped: "s-skip",
 };
 
 export function StatusBadge({ status, label }: { status: RunStatus | StepStatus; label?: string }) {

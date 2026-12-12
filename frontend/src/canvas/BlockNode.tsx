@@ -52,6 +52,7 @@ export function BlockNode({ data, selected }: NodeProps<BlockNodeType>) {
   if (step?.status === "done") classes.push("st-done");
   if (step?.status === "running") classes.push("st-run");
   if (step?.status === "failed") classes.push("st-fail");
+  if (step?.status === "skipped") classes.push("st-skip");
   const components = def.components(data.settings);
 
   return (

@@ -96,7 +96,11 @@ async def execute_run(
             await session.commit()
         await publish_event({"type": "run_end", "status": status, "error": error})
 
+    finished_blocks: set[str] = set()
+
     async def on_event(event: StepEvent) -> None:
+        if event.status in (StepStatus.DONE, StepStatus.FAILED, StepStatus.SKIPPED):
+            finished_blocks.add(event.block_id)
         async with sessions() as session:
             await persist.record_step(session, run_id, event)
             await session.commit()
@@ -132,6 +136,9 @@ async def execute_run(
                 return
             outputs.update({k: v for k, v in result.outputs.items() if k != "handoff"})
             current = result.outputs.get("handoff", "")
+        for block in spec.blocks:
+            if block.id not in finished_blocks:
+                await on_event(StepEvent(block.id, StepStatus.SKIPPED))
         async with sessions() as session:
             await persist.record_run_result(session, run_id, outputs)
             await session.commit()

@@ -25,4 +25,10 @@ describe("applyRunEvent", () => {
     const next = applyRunEvent(queued, { block_id: "in", status: "running", output_preview: null, error: null, elapsed_ms: null });
     expect(next.status).toBe("running");
   });
+
+  it("沒走到的積木標為未經過後，晚到的事件不會改回執行中", () => {
+    const skipped = applyRunEvent(start, { block_id: "out", status: "skipped", output_preview: null, error: null, elapsed_ms: null });
+    const late = applyRunEvent(skipped, { block_id: "out", status: "running", output_preview: null, error: null, elapsed_ms: null });
+    expect(late.steps.out.status).toBe("skipped");
+  });
 });

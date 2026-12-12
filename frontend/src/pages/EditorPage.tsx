@@ -314,7 +314,7 @@ function Editor({ flowId }: { flowId: string }) {
             <div className="progress" aria-label="積木進度">
               {executionOrder(specFromCanvas(nodes, edges)).map((id) => {
                 const status = progress.steps[id]?.status;
-                return <i key={id} className={status === "done" ? "done" : status === "running" ? "run" : status === "failed" ? "fail" : ""} />;
+                return <i key={id} className={status === "done" ? "done" : status === "running" ? "run" : status === "failed" ? "fail" : status === "skipped" ? "skip" : ""} />;
               })}
             </div>
             {activeRun.runIds.length > 1 ? (

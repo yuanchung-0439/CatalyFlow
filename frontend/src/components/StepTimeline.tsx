@@ -8,6 +8,7 @@ const COLORS: Record<string, string> = {
   failed: "var(--st-fail)",
   running: "var(--st-run)",
   pending: "var(--st-wait)",
+  skipped: "transparent",
 };
 
 /** 每塊積木的耗時橫條，依流程中的積木順序排列。 */

@@ -12,7 +12,7 @@ export interface StepView {
 export type StepMap = Record<string, StepView>;
 
 const EMPTY: StepView = { status: "pending", outputPreview: null, error: null, elapsedMs: null };
-const FINAL: StepStatus[] = ["done", "failed"];
+const FINAL: StepStatus[] = ["done", "failed", "skipped"];
 
 export function initialSteps(blockIds: string[]): StepMap {
   return Object.fromEntries(blockIds.map((id) => [id, EMPTY]));

@@ -7,6 +7,7 @@ class StepStatus(StrEnum):
     RUNNING = "running"
     DONE = "done"
     FAILED = "failed"
+    SKIPPED = "skipped"  # 執行成功結束時沒有走到的積木（例如條件分支沒走的路線）
 
 
 @dataclass

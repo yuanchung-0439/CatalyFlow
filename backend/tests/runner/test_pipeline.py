@@ -68,6 +68,31 @@ async def test_text_run_records_steps_and_outputs(client, queue, db):
     assert {"block_id", "status", "output_preview", "error", "elapsed_ms"} <= published[0].keys()
 
 
+class BranchRunner(FakeRunner):
+    """模擬條件分支沒走的路線：Agent 的模型節點先建置（開始）卻沒有結束，輸出積木完全沒有事件。"""
+
+    async def __call__(self, seg, input_value, on_event, execute=None):
+        await on_event(StepEvent("in", StepStatus.RUNNING))
+        await on_event(StepEvent("in", StepStatus.DONE, output="你好", elapsed_ms=1))
+        await on_event(StepEvent("ag", StepStatus.RUNNING))
+        return SegmentResult()
+
+
+async def test_blocks_not_reached_in_finished_run_are_skipped(client, queue, db):
+    _, run_id = await create_text_run(client, queue)
+    published = Published()
+    await execute_run(run_id, runner=BranchRunner(), publish=published)
+    async with db() as session:
+        run = await session.get(Run, run_id)
+        steps = (await session.scalars(select(RunStep).where(RunStep.run_id == run_id))).all()
+    assert run.status == "done"
+    statuses = {s.block_id: s.status for s in steps}
+    assert statuses == {"in": "done", "ag": "skipped", "out": "skipped"}
+    skipped = [m["block_id"] for m in published if m.get("status") == "skipped"]
+    assert sorted(skipped) == ["ag", "out"]
+    assert published[-1]["type"] == "run_end"
+
+
 async def test_second_segment_receives_full_handoff(client, queue, db, tmp_path):
     flow = (await client.post("/api/flows", json={"name": "f", "spec": doc_spec()})).json()
     files = {"files": ("a.pdf", b"%PDF-1.4 x", "application/pdf")}

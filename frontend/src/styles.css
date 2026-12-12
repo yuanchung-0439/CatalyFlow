@@ -90,6 +90,7 @@ h2 { font-size: 17px; font-weight: 700; margin: 0 0 12px; }
 .s-run { color: #9A6400; } .s-run .dot { background: var(--st-run); }
 .s-done { color: var(--st-done); } .s-done .dot { background: var(--st-done); }
 .s-fail { color: var(--st-fail); } .s-fail .dot { background: var(--st-fail); }
+.s-skip { color: #8A92A3; } .s-skip .dot { background: transparent; box-shadow: inset 0 0 0 1.5px var(--st-wait); }
 
 /* 首頁：反應能量圖 */
 .energy { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 0; overflow: hidden; margin-bottom: 28px; }
@@ -186,6 +187,7 @@ h2 { font-size: 17px; font-weight: 700; margin: 0 0 12px; }
 .node.st-done { border-color: #8CCBB9; }
 .node.st-run { border-color: var(--st-run); }
 .node.st-fail { border-color: var(--st-fail); }
+.node.st-skip { opacity: .5; border-style: dashed; }
 .node.st-run.selected { box-shadow: 0 0 0 3px rgba(217,142,4,.18); }
 .node.st-run::after {
   content: ""; position: absolute; inset: -6px; border-radius: 14px;
@@ -357,6 +359,7 @@ h2 { font-size: 17px; font-weight: 700; margin: 0 0 12px; }
 .runbar select { width: auto; }
 .runbar .error { color: var(--st-fail); }
 .runbar .progress i.fail { background: var(--st-fail); }
+.runbar .progress i.skip { background: transparent; box-shadow: inset 0 0 0 1px #C3C9D4; }
 .link-button { border: none; background: none; padding: 0; text-align: left; cursor: pointer; font: inherit; color: inherit; }
 .link-button:hover { color: var(--catalyst); }
 .table tbody tr { cursor: default; }
