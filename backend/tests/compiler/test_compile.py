@@ -109,3 +109,9 @@ def test_tool_follows_its_agent_segment():
     spec.links.append(ln("t", "a", target_port="tools"))
     first, second = compile_flow(spec, CTX).segments
     assert "t__tool" in node_ids(second) and "t__tool" not in node_ids(first)
+
+
+def test_agent_has_no_hidden_date_tool():
+    agent = next(n for n in compile_flow(simple(), CTX).segments[0].flow["data"]["nodes"]
+                 if n["data"]["type"] == "Agent")
+    assert agent["data"]["node"]["template"]["add_current_date_tool"]["value"] is False

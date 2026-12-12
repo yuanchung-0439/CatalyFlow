@@ -188,6 +188,7 @@ def expand_block(block: Block, ctx: CompileContext) -> Expansion:
                 pos,
                 system_prompt=s.get("instructions", ""),
                 max_iterations=8,
+                add_current_date_tool=False,
             )
             return Expansion(
                 [model, agent],
