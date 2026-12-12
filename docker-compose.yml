@@ -1,5 +1,27 @@
 name: catalyflow
 
+x-backend: &backend
+  image: catalyflow-backend
+  build: ./backend
+  environment:
+    CATALYFLOW_DATABASE_URL: postgresql+asyncpg://catalyflow:catalyflow@db:5432/catalyflow
+    CATALYFLOW_REDIS_URL: redis://redis:6379/0
+    CATALYFLOW_OLLAMA_URL: ${CATALYFLOW_OLLAMA_URL:-http://host.docker.internal:11434}
+    CATALYFLOW_DATA_DIR: /data
+    CATALYFLOW_TEMPLATES_DIR: /templates
+    HF_HOME: /data/models
+  volumes:
+    - ./data:/data
+    - ./templates:/templates:ro
+  extra_hosts:
+    - "host.docker.internal:host-gateway"
+  depends_on:
+    db:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+  restart: unless-stopped
+
 services:
   db:
     image: pgvector/pgvector:pg16
@@ -17,6 +39,7 @@ services:
       interval: 3s
       timeout: 3s
       retries: 20
+    restart: unless-stopped
 
   redis:
     image: redis:7-alpine
@@ -27,6 +50,29 @@ services:
       interval: 3s
       timeout: 3s
       retries: 20
+    restart: unless-stopped
+
+  api:
+    <<: *backend
+    ports:
+      - "127.0.0.1:3801:3801"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:3801/api/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+  worker:
+    <<: *backend
+    command: ["arq", "catalyflow.worker.WorkerSettings"]
+
+  web:
+    build: ./frontend
+    ports:
+      - "127.0.0.1:3800:3800"
+    depends_on:
+      - api
+    restart: unless-stopped
 
 volumes:
   db-data:
