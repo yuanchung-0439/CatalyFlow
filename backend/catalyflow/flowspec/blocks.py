@@ -1,0 +1,59 @@
+from dataclasses import dataclass, field
+from typing import Any, Literal
+
+from catalyflow.flowspec.model import BlockType, PortType
+
+
+@dataclass(frozen=True)
+class BlockDef:
+    type: BlockType
+    label: str
+    inputs: dict[str, PortType]
+    outputs: dict[str, PortType]
+    required_settings: list[str] = field(default_factory=list)
+    phase: Literal[1, 2] = 1
+
+
+T, D, X = PortType.TEXT, PortType.DOCUMENT, PortType.DATA
+
+BLOCKS: dict[BlockType, BlockDef] = {
+    BlockType.INPUT: BlockDef(BlockType.INPUT, "輸入", {}, {"out": T}, ["kind"]),
+    BlockType.DOC_PARSE: BlockDef(BlockType.DOC_PARSE, "文件解析", {"in": D}, {"out": T}),
+    BlockType.AGENT: BlockDef(
+        BlockType.AGENT, "Agent", {"in": T, "tools": X}, {"out": T}, ["instructions", "model"]
+    ),
+    BlockType.TOOL: BlockDef(BlockType.TOOL, "工具", {}, {"out": X}, ["tool_kind"]),
+    BlockType.KNOWLEDGE: BlockDef(
+        BlockType.KNOWLEDGE, "知識庫", {"in": T}, {"out": T}, ["knowledge_base_id"]
+    ),
+    BlockType.CONDITION: BlockDef(
+        BlockType.CONDITION, "條件分支", {"in": T}, {"true": T, "false": T}, ["mode", "value"]
+    ),
+    BlockType.APPROVAL: BlockDef(BlockType.APPROVAL, "人工審核", {"in": T}, {"out": T}, phase=2),
+    BlockType.SAFETY: BlockDef(BlockType.SAFETY, "安全檢查", {"in": T}, {"out": T}, phase=2),
+    BlockType.SCHEDULE: BlockDef(BlockType.SCHEDULE, "排程觸發", {}, {"out": T}, ["cron"], phase=2),
+    BlockType.OUTPUT: BlockDef(BlockType.OUTPUT, "輸出", {"in": T}, {}),
+}
+
+START_TYPES = {BlockType.INPUT, BlockType.SCHEDULE}
+SEGMENT_BOUNDARY_TYPES = {BlockType.DOC_PARSE, BlockType.APPROVAL, BlockType.SAFETY}
+
+SETTING_LABELS = {
+    "kind": "輸入類型",
+    "instructions": "指示",
+    "model": "模型",
+    "tool_kind": "工具種類",
+    "knowledge_base_id": "知識庫",
+    "mode": "條件方式",
+    "value": "條件內容",
+    "cron": "排程時間",
+}
+
+PORT_TYPE_LABELS = {PortType.TEXT: "文字", PortType.DOCUMENT: "文件", PortType.DATA: "工具"}
+
+
+def output_port_type(block_type: BlockType, port: str, settings: dict[str, Any]) -> PortType | None:
+    """輸入積木的輸出型別取決於設定：kind=file 時輸出文件。"""
+    if block_type == BlockType.INPUT and port == "out":
+        return PortType.DOCUMENT if settings.get("kind") == "file" else PortType.TEXT
+    return BLOCKS[block_type].outputs.get(port)

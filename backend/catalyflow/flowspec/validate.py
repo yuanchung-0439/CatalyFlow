@@ -1,0 +1,126 @@
+from collections import defaultdict
+
+from catalyflow.flowspec.blocks import (
+    BLOCKS,
+    PORT_TYPE_LABELS,
+    SEGMENT_BOUNDARY_TYPES,
+    SETTING_LABELS,
+    START_TYPES,
+    output_port_type,
+)
+from catalyflow.flowspec.model import Block, BlockType, FlowSpec, ValidationIssue
+
+
+def block_label(block: Block) -> str:
+    return str(block.settings.get("label") or BLOCKS[block.type].label)
+
+
+def validate_flow(
+    spec: FlowSpec, known_knowledge_bases: set[str] | None = None
+) -> list[ValidationIssue]:
+    issues: list[ValidationIssue] = []
+    blocks = {b.id: b for b in spec.blocks}
+
+    def add(block_id: str | None, code: str, message: str) -> None:
+        issues.append(ValidationIssue(block_id=block_id, code=code, message=message))
+
+    starts = [b for b in spec.blocks if b.type in START_TYPES]
+    if not starts:
+        add(None, "missing_start", "流程需要一個起點：請加入「輸入」積木。")
+    elif len(starts) > 1:
+        add(None, "multiple_starts", "流程只能有一個起點，請保留一個「輸入」積木。")
+    if not any(b.type == BlockType.OUTPUT for b in spec.blocks):
+        add(None, "missing_output", "流程至少需要一個「輸出」積木。")
+
+    for b in spec.blocks:
+        definition = BLOCKS[b.type]
+        if definition.phase == 2:
+            add(b.id, "phase2_block", f"「{block_label(b)}」這個積木將在第二階段開放。")
+        for key in definition.required_settings:
+            if b.settings.get(key) in (None, ""):
+                label = SETTING_LABELS.get(key, key)
+                add(b.id, "missing_setting", f"「{block_label(b)}」缺少必填設定：{label}。")
+        kb = b.settings.get("knowledge_base_id")
+        if b.type == BlockType.KNOWLEDGE and known_knowledge_bases is not None and kb:
+            if kb not in known_knowledge_bases:
+                add(
+                    b.id,
+                    "unknown_knowledge_base",
+                    f"「{block_label(b)}」選擇的知識庫不存在，請重新選擇。",
+                )
+
+    valid_links = []
+    for link in spec.links:
+        source, target = blocks.get(link.source), blocks.get(link.target)
+        if source is None or target is None:
+            add(
+                link.target if source else link.source,
+                "unknown_block",
+                "有一條連線指向不存在的積木，請刪除這條連線。",
+            )
+            continue
+        src_type = output_port_type(source.type, link.source_port, source.settings)
+        tgt_type = BLOCKS[target.type].inputs.get(link.target_port)
+        if src_type is None or tgt_type is None:
+            add(target.id, "unknown_port", f"「{block_label(target)}」的連接埠不存在。")
+            continue
+        if src_type != tgt_type:
+            add(
+                target.id,
+                "port_type_mismatch",
+                f"「{block_label(source)}」的輸出是{PORT_TYPE_LABELS[src_type]}，"
+                f"無法接到「{block_label(target)}」的{PORT_TYPE_LABELS[tgt_type]}輸入。",
+            )
+            continue
+        valid_links.append(link)
+
+    children: dict[str, list[str]] = defaultdict(list)
+    parents: dict[str, list[str]] = defaultdict(list)
+    for link in valid_links:
+        children[link.source].append(link.target)
+        parents[link.target].append(link.source)
+
+    if _has_cycle(blocks, children):
+        add(None, "cycle", "流程中有迴圈，請移除讓流程繞回前面積木的連線。")
+        return issues
+
+    for b in spec.blocks:
+        if b.type in SEGMENT_BOUNDARY_TYPES and BLOCKS[b.type].phase == 1:
+            if not _is_single_path_boundary(b.id, parents, children):
+                add(
+                    b.id,
+                    "segment_boundary",
+                    f"「{block_label(b)}」必須位於所有分支之前：它的上游不能分岔，"
+                    "請讓它直接接在輸入後面。",
+                )
+    return issues
+
+
+def _has_cycle(blocks: dict[str, Block], children: dict[str, list[str]]) -> bool:
+    state: dict[str, int] = {}
+
+    def visit(node: str) -> bool:
+        state[node] = 1
+        for nxt in children.get(node, []):
+            if state.get(nxt) == 1 or (state.get(nxt) is None and visit(nxt)):
+                return True
+        state[node] = 2
+        return False
+
+    return any(state.get(b) is None and visit(b) for b in blocks)
+
+
+def _is_single_path_boundary(
+    block_id: str, parents: dict[str, list[str]], children: dict[str, list[str]]
+) -> bool:
+    """切段點的上游必須是一條不分岔的單一路徑。"""
+    current = block_id
+    while parents.get(current):
+        ups = parents[current]
+        if len(ups) != 1:
+            return False
+        up = ups[0]
+        if len(children.get(up, [])) != 1:
+            return False
+        current = up
+    return True

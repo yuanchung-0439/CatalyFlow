@@ -1,0 +1,139 @@
+from catalyflow.flowspec.model import Block, FlowSpec, Link
+from catalyflow.flowspec.validate import validate_flow
+
+
+def block(bid, btype, **settings):
+    return Block(id=bid, type=btype, settings=settings, position={"x": 0, "y": 0})
+
+
+def link(source, target, source_port="out", target_port="in"):
+    return Link(source=source, source_port=source_port, target=target, target_port=target_port)
+
+
+def spec(blocks, links):
+    return FlowSpec(format_version=1, blocks=blocks, links=links)
+
+
+def codes(issues):
+    return [i.code for i in issues]
+
+
+def basic_flow():
+    return spec(
+        [
+            block("in", "input", kind="text"),
+            block("ag", "agent", instructions="摘要", model="breeze2:8b", label="摘要 Agent"),
+            block("out", "output"),
+        ],
+        [link("in", "ag"), link("ag", "out")],
+    )
+
+
+def test_valid_flow_has_no_issues():
+    assert validate_flow(basic_flow()) == []
+
+
+def test_missing_start():
+    s = spec(
+        [block("ag", "agent", instructions="x", model="m"), block("out", "output")],
+        [link("ag", "out")],
+    )
+    assert "missing_start" in codes(validate_flow(s))
+
+
+def test_missing_output():
+    s = spec(
+        [block("in", "input", kind="text"), block("ag", "agent", instructions="x", model="m")],
+        [link("in", "ag")],
+    )
+    assert "missing_output" in codes(validate_flow(s))
+
+
+def test_link_to_unknown_block():
+    s = basic_flow()
+    s.links.append(link("ag", "ghost"))
+    issues = validate_flow(s)
+    assert "unknown_block" in codes(issues)
+
+
+def test_port_type_mismatch_mentions_document_and_text():
+    s = spec(
+        [
+            block("in", "input", kind="file"),
+            block("ag", "agent", instructions="x", model="m"),
+            block("out", "output"),
+        ],
+        [link("in", "ag"), link("ag", "out")],
+    )
+    issues = [i for i in validate_flow(s) if i.code == "port_type_mismatch"]
+    assert issues
+    assert "文件" in issues[0].message and "文字" in issues[0].message
+
+
+def test_cycle():
+    s = spec(
+        [
+            block("in", "input", kind="text"),
+            block("a", "agent", instructions="x", model="m"),
+            block("b", "agent", instructions="y", model="m"),
+            block("out", "output"),
+        ],
+        [link("in", "a"), link("a", "b"), link("b", "a"), link("b", "out")],
+    )
+    assert "cycle" in codes(validate_flow(s))
+
+
+def test_agent_missing_model_points_to_block():
+    s = basic_flow()
+    del s.blocks[1].settings["model"]
+    issues = [i for i in validate_flow(s) if i.code == "missing_setting"]
+    assert issues and issues[0].block_id == "ag"
+    assert "模型" in issues[0].message and "摘要 Agent" in issues[0].message
+
+
+def test_phase2_block_rejected():
+    s = basic_flow()
+    s.blocks.append(block("ap", "approval"))
+    s.links = [link("in", "ag"), link("ag", "ap"), link("ap", "out")]
+    issues = [i for i in validate_flow(s) if i.code == "phase2_block"]
+    assert issues and "這個積木將在第二階段開放" in issues[0].message
+
+
+def test_doc_parse_after_fan_out_is_a_segment_boundary_error():
+    s = spec(
+        [
+            block("in", "input", kind="file"),
+            block("dp", "doc_parse"),
+            block("dp2", "doc_parse"),
+            block("a", "agent", instructions="x", model="m"),
+            block("b", "agent", instructions="y", model="m"),
+            block("o1", "output"),
+            block("o2", "output"),
+        ],
+        [
+            link("in", "dp"),
+            link("in", "dp2"),
+            link("dp", "a"),
+            link("dp2", "b"),
+            link("a", "o1"),
+            link("b", "o2"),
+        ],
+    )
+    assert "segment_boundary" in codes(validate_flow(s))
+
+
+def test_tool_only_connects_to_agent_tools_port():
+    s = basic_flow()
+    s.blocks.append(block("t", "tool", tool_kind="calculator"))
+    s.links.append(link("t", "ag", target_port="tools"))
+    assert validate_flow(s) == []
+    s.links[-1] = link("t", "out")
+    assert "port_type_mismatch" in codes(validate_flow(s))
+
+
+def test_unknown_knowledge_base():
+    s = basic_flow()
+    s.blocks.append(block("kb", "knowledge", knowledge_base_id="kb-x"))
+    s.links = [link("in", "kb"), link("kb", "ag"), link("ag", "out")]
+    assert validate_flow(s, known_knowledge_bases={"kb-y"})[0].code == "unknown_knowledge_base"
+    assert validate_flow(s) == []
