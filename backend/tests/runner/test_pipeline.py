@@ -1,6 +1,8 @@
 import asyncio
+import json
 import subprocess
 import uuid
+from itertools import count
 from pathlib import Path
 
 import pytest
@@ -66,6 +68,57 @@ async def test_text_run_records_steps_and_outputs(client, queue, db):
     assert [(o.block_id, o.content) for o in outputs] == [("out", "out 輸出")]
     assert published[-1] == {"type": "run_end", "status": "done", "error": None}
     assert {"block_id", "status", "output_preview", "error", "elapsed_ms"} <= published[0].keys()
+
+
+async def redis_events(run_id, runner):
+    async with pipeline.redis_client().pubsub() as pubsub:
+        await pubsub.subscribe(pipeline.channel(run_id))
+        subscribed = await pubsub.get_message(timeout=5)
+        assert subscribed["type"] == "subscribe"
+        await execute_run(run_id, runner=runner)
+        events = []
+        async with asyncio.timeout(5):
+            async for item in pubsub.listen():
+                message = json.loads(item["data"])
+                events.append(message)
+                if message.get("type") == "run_end":
+                    return events
+
+
+async def test_redis_step_previews_match_persisted_values(client, queue, db, monkeypatch):
+    _, run_id = await create_text_run(client, queue, spec=echo_spec())
+    previews = count(1)
+
+    def numbered_preview(text):
+        return f"{text}（預覽 {next(previews)}）" if text is not None else None
+
+    monkeypatch.setattr(persist, "preview", numbered_preview)
+    events = await redis_events(run_id, FakeRunner())
+    async with db() as session:
+        steps = await session.scalars(select(RunStep).where(RunStep.run_id == run_id))
+        stored = {step.block_id: step.output_preview for step in steps}
+    published = {
+        event["block_id"]: event["output_preview"]
+        for event in events
+        if "block_id" in event and event["status"] == "done"
+    }
+    assert published == stored
+
+
+async def test_redis_run_end_error_matches_persisted_value(client, queue, db, monkeypatch):
+    _, run_id = await create_text_run(client, queue, spec=echo_spec())
+    mark_run = persist.mark_run
+
+    async def rewrite_error(session, run_id, status, error=None):
+        return await mark_run(session, run_id, status, "已處理的錯誤" if error else None)
+
+    monkeypatch.setattr(persist, "mark_run", rewrite_error)
+    failure = SegmentResult(failed_block="out", error="原始錯誤")
+    events = await redis_events(run_id, FakeRunner({0: failure}))
+    async with db() as session:
+        run = await session.get(Run, run_id)
+        assert run.error == "已處理的錯誤"
+    assert events[-1] == {"type": "run_end", "status": "failed", "error": run.error}
 
 
 class BranchRunner(FakeRunner):

@@ -37,7 +37,9 @@ def preview(text: str | None) -> str | None:
     return f"{text[:PREVIEW_LIMIT]}…（已截短，全文 {len(text)} 字）"
 
 
-async def record_step(session: AsyncSession, run_id: uuid.UUID, event: StepEvent) -> None:
+async def record_step(
+    session: AsyncSession, run_id: uuid.UUID, event: StepEvent
+) -> dict[str, str | int | None]:
     step = await session.scalar(
         select(RunStep).where(RunStep.run_id == run_id, RunStep.block_id == event.block_id)
     )
@@ -52,6 +54,13 @@ async def record_step(session: AsyncSession, run_id: uuid.UUID, event: StepEvent
     if event.elapsed_ms is not None:
         step.elapsed_ms = event.elapsed_ms
     await session.flush()
+    return {
+        "block_id": step.block_id,
+        "status": step.status,
+        "output_preview": step.output_preview,
+        "error": step.error,
+        "elapsed_ms": step.elapsed_ms,
+    }
 
 
 async def record_run_result(
@@ -72,14 +81,18 @@ async def fail_queued_runs(session: AsyncSession, run_ids: list[uuid.UUID], erro
 
 async def mark_run(
     session: AsyncSession, run_id: uuid.UUID, status: str, error: str | None = None
-) -> None:
+) -> dict[str, str | None] | None:
     run = await session.get(Run, run_id)
     if run is None:
-        return
+        return None
     run.status = status
     if status == "running":
         run.started_at = utcnow()
-    if status in {"done", "failed"}:
+    terminal = status in {"done", "failed"}
+    if terminal:
         run.finished_at = utcnow()
         run.error = error
     await session.flush()
+    if terminal:
+        return {"type": "run_end", "status": run.status, "error": run.error}
+    return None

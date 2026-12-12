@@ -39,16 +39,6 @@ async def redis_publish(run_id: uuid.UUID, message: dict[str, Any]) -> None:
     await redis_client().publish(channel(run_id), json.dumps(message, ensure_ascii=False))
 
 
-def step_message(event: StepEvent) -> dict[str, Any]:
-    return {
-        "block_id": event.block_id,
-        "status": event.status.value,
-        "output_preview": persist.preview(event.output),
-        "error": event.error,
-        "elapsed_ms": event.elapsed_ms,
-    }
-
-
 def models_needed(spec: FlowSpec) -> list[tuple[str, str]]:
     """回傳（積木 id, 模型名稱），依流程順序列出需要 Ollama 的積木。"""
     needed = []
@@ -92,9 +82,10 @@ async def execute_run(
 
     async def finish(status: str, error: str | None = None) -> None:
         async with sessions() as session:
-            await persist.mark_run(session, run_id, status, error)
+            message = await persist.mark_run(session, run_id, status, error)
             await session.commit()
-        await publish_event({"type": "run_end", "status": status, "error": error})
+        if message is not None:
+            await publish_event(message)
 
     finished_blocks: set[str] = set()
 
@@ -102,9 +93,9 @@ async def execute_run(
         if event.status in (StepStatus.DONE, StepStatus.FAILED, StepStatus.SKIPPED):
             finished_blocks.add(event.block_id)
         async with sessions() as session:
-            await persist.record_step(session, run_id, event)
+            message = await persist.record_step(session, run_id, event)
             await session.commit()
-        await publish_event(step_message(event))
+        await publish_event(message)
 
     async def run_flow() -> None:
         async with sessions() as session:
