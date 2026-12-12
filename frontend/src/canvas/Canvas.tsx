@@ -14,9 +14,10 @@ import "@xyflow/react/dist/style.css";
 import { type DragEvent, useMemo } from "react";
 import type { BlockType, PortType } from "../api/types";
 import { BlockNode } from "./BlockNode";
+import { blockLabel } from "./blockTypes";
 import { type BlockNode as BlockNodeType, edgeId } from "./convert";
 import { DRAG_TYPE } from "./Palette";
-import { canConnect, outputPortType } from "./ports";
+import { canConnect, inputAlreadyLinked, outputPortType } from "./ports";
 
 const nodeTypes = { block: BlockNode };
 const EDGE_COLORS: Record<PortType, string> = { text: "#2F6BDE", document: "#B26A2E", data: "#14866D" };
@@ -108,6 +109,9 @@ export function Canvas({
       target_port: connection.targetHandle ?? "in",
     };
     if (edges.some((e) => e.id === edgeId(link))) return;
+    if (inputAlreadyLinked(edges, link.target, link.target_port)) {
+      return onReject?.(`「${blockLabel(target.data.blockType, target.data.settings)}」的輸入已經接了一條連線；每個輸入只能接一條，請先刪除原本的連線。`);
+    }
     onConnectEdge?.({
       id: edgeId(link),
       source: link.source,

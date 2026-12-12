@@ -134,10 +134,34 @@ def validate_flow(
         children[link.source].append(link.target)
         parents[link.target].append(link.source)
 
+    # 除了 Agent 的工具口，每個輸入只能接一條：Langflow 的單值欄位只會保留其中一個來源
+    sources: dict[tuple[str, str], int] = defaultdict(int)
+    for link in valid_links:
+        sources[(link.target, link.target_port)] += 1
+    for (target_id, port), count in sources.items():
+        if count > 1 and port != "tools":
+            add(
+                target_id,
+                "multiple_sources",
+                f"「{block_label(blocks[target_id])}」的輸入只能接一條連線，目前接了 {count} 條。"
+                "請只保留一條，或先用 Agent 把多段內容整理成一段。",
+            )
+
     link_targets = {link.target for link in spec.links}
     for b in spec.blocks:
         if b.type == BlockType.OUTPUT and b.id not in link_targets:
             add(b.id, "unconnected_output", f"「{block_label(b)}」沒有輸入，請接上上游積木。")
+
+    reached = _reachable({b.id for b in spec.blocks if b.type in START_TYPES}, children)
+    for b in spec.blocks:
+        needs_input = bool(BLOCKS[b.type].inputs) and BLOCKS[b.type].phase == 1
+        already_reported = b.type == BlockType.OUTPUT and b.id not in link_targets
+        if needs_input and not already_reported and b.id not in reached:
+            add(
+                b.id,
+                "unreachable",
+                f"「{block_label(b)}」沒有從流程的起點接過來，執行時不會跑到它。請把它接到流程上。",
+            )
 
     if _has_cycle(blocks, children):
         add(None, "cycle", "流程中有迴圈，請移除讓流程繞回前面積木的連線。")
@@ -153,6 +177,17 @@ def validate_flow(
                     "請讓它直接接在輸入後面。",
                 )
     return issues
+
+
+def _reachable(starts: set[str], children: dict[str, list[str]]) -> set[str]:
+    seen = set(starts)
+    stack = list(starts)
+    while stack:
+        for nxt in children.get(stack.pop(), []):
+            if nxt not in seen:
+                seen.add(nxt)
+                stack.append(nxt)
+    return seen
 
 
 def _has_cycle(blocks: dict[str, Block], children: dict[str, list[str]]) -> bool:

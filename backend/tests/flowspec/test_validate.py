@@ -232,3 +232,31 @@ def test_invalid_knowledge_base_id_type():
 
     issues = validate_flow(s)
     assert [(issue.block_id, issue.code) for issue in issues] == [("kb", "invalid_setting")]
+
+
+def test_single_value_input_rejects_second_link():
+    s = basic_flow()
+    s.blocks.append(block("ag2", "agent", instructions="另一個", model="m"))
+    s.links += [link("in", "ag2"), link("ag2", "out")]
+    issues = validate_flow(s)
+    assert [(i.block_id, i.code) for i in issues] == [("out", "multiple_sources")]
+    assert "只能接一條" in issues[0].message
+
+
+def test_agent_tools_port_accepts_several_tools():
+    s = basic_flow()
+    s.blocks += [block("t1", "tool", tool_kind="calculator"), block("t2", "tool", tool_kind="url_reader")]
+    s.links += [link("t1", "ag", target_port="tools"), link("t2", "ag", target_port="tools")]
+    assert validate_flow(s) == []
+
+
+def test_block_not_reachable_from_input():
+    s = basic_flow()
+    s.blocks += [
+        block("ag2", "agent", instructions="孤立", model="m"),
+        block("out2", "output"),
+    ]
+    s.links.append(link("ag2", "out2"))
+    issues = validate_flow(s)
+    assert [(i.block_id, i.code) for i in issues] == [("ag2", "unreachable"), ("out2", "unreachable")]
+

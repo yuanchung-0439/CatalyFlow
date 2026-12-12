@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canConnect } from "./ports";
+import { canConnect, inputAlreadyLinked } from "./ports";
 
 describe("canConnect", () => {
   it("檔案輸入不能直接接 Agent", () => {
@@ -37,5 +37,21 @@ describe("canConnect", () => {
   it("條件分支的是／否出口都是文字", () => {
     expect(canConnect("condition", "true", "output", "in", {})).toEqual({ ok: true });
     expect(canConnect("condition", "false", "agent", "in", {})).toEqual({ ok: true });
+  });
+});
+
+describe("inputAlreadyLinked", () => {
+  const edges = [{ target: "out", targetHandle: "in" }, { target: "ag", targetHandle: "tools" }];
+
+  it("一般輸入已經有連線時拒絕第二條", () => {
+    expect(inputAlreadyLinked(edges, "out", "in")).toBe(true);
+  });
+
+  it("Agent 的工具口可以接多個工具", () => {
+    expect(inputAlreadyLinked(edges, "ag", "tools")).toBe(false);
+  });
+
+  it("沒有連線的輸入可以接", () => {
+    expect(inputAlreadyLinked(edges, "ag", "in")).toBe(false);
   });
 });

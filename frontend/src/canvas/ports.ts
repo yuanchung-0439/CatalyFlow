@@ -27,3 +27,12 @@ export function canConnect(
   if (to === "document") return { ok: false, reason: "文件解析需要檔案：請把「輸入」積木的類型設為檔案。" };
   return { ok: false, reason: `型別不符，無法接到「${target}」。` };
 }
+
+/** 除了 Agent 的工具口，每個輸入只能接一條連線（Langflow 的單值欄位只會保留一個來源）。 */
+export function inputAlreadyLinked(
+  edges: { target: string; targetHandle?: string | null }[],
+  target: string,
+  targetPort: string,
+): boolean {
+  return targetPort !== "tools" && edges.some((e) => e.target === target && (e.targetHandle ?? "in") === targetPort);
+}
