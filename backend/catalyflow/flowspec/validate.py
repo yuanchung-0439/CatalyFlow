@@ -1,4 +1,5 @@
-from collections import defaultdict
+import re
+from collections import Counter, defaultdict
 
 from catalyflow.flowspec.blocks import (
     BLOCKS,
@@ -9,6 +10,12 @@ from catalyflow.flowspec.blocks import (
     output_port_type,
 )
 from catalyflow.flowspec.model import Block, BlockType, FlowSpec, ValidationIssue
+
+RESERVED_SEGMENT_PREFIX = re.compile(r"^seg\d")
+SETTING_CHOICES = {
+    BlockType.TOOL: ("tool_kind", ("calculator", "url_reader")),
+    BlockType.CONDITION: ("mode", ("contains", "equals", "regex", "llm_judge")),
+}
 
 
 def block_label(block: Block) -> str:
@@ -23,6 +30,14 @@ def validate_flow(
 
     def add(block_id: str | None, code: str, message: str) -> None:
         issues.append(ValidationIssue(block_id=block_id, code=code, message=message))
+
+    for block_id, count in Counter(b.id for b in spec.blocks).items():
+        if count > 1:
+            add(block_id, "duplicate_block_id", f"積木 ID「{block_id}」重複，請改名後再儲存。")
+        if "__" in block_id or block_id == "handoff" or RESERVED_SEGMENT_PREFIX.match(block_id):
+            add(
+                block_id, "invalid_block_id", f"積木 ID「{block_id}」含有保留名稱，請改名後再儲存。"
+            )
 
     starts = [b for b in spec.blocks if b.type in START_TYPES]
     if not starts:
@@ -40,6 +55,17 @@ def validate_flow(
             if b.settings.get(key) in (None, ""):
                 label = SETTING_LABELS.get(key, key)
                 add(b.id, "missing_setting", f"「{block_label(b)}」缺少必填設定：{label}。")
+        choices = SETTING_CHOICES.get(b.type)
+        if choices is not None:
+            key, allowed = choices
+            value = b.settings.get(key)
+            if value not in (None, "") and value not in allowed:
+                add(
+                    b.id,
+                    "invalid_setting",
+                    f"「{block_label(b)}」的{SETTING_LABELS[key]}不正確，"
+                    f"請選擇{'、'.join(allowed)}。",
+                )
         kb = b.settings.get("knowledge_base_id")
         if b.type == BlockType.KNOWLEDGE and known_knowledge_bases is not None and kb:
             if kb not in known_knowledge_bases:
@@ -79,6 +105,11 @@ def validate_flow(
     for link in valid_links:
         children[link.source].append(link.target)
         parents[link.target].append(link.source)
+
+    link_targets = {link.target for link in spec.links}
+    for b in spec.blocks:
+        if b.type == BlockType.OUTPUT and b.id not in link_targets:
+            add(b.id, "unconnected_output", f"「{block_label(b)}」沒有輸入，請接上上游積木。")
 
     if _has_cycle(blocks, children):
         add(None, "cycle", "流程中有迴圈，請移除讓流程繞回前面積木的連線。")

@@ -1,3 +1,5 @@
+import pytest
+
 from catalyflow.flowspec.model import Block, FlowSpec, Link
 from catalyflow.flowspec.validate import validate_flow
 
@@ -31,6 +33,48 @@ def basic_flow():
 
 def test_valid_flow_has_no_issues():
     assert validate_flow(basic_flow()) == []
+
+
+def test_duplicate_block_id():
+    s = basic_flow()
+    s.blocks.append(s.blocks[1].model_copy())
+    issues = validate_flow(s)
+    assert [(i.block_id, i.code) for i in issues] == [("ag", "duplicate_block_id")]
+
+
+@pytest.mark.parametrize("block_id", ["agent__model", "seg12agent", "seg１agent", "handoff"])
+def test_reserved_block_id(block_id):
+    s = basic_flow()
+    s.blocks[1].id = block_id
+    s.links = [link("in", block_id), link(block_id, "out")]
+    issues = validate_flow(s)
+    assert [(i.block_id, i.code) for i in issues] == [(block_id, "invalid_block_id")]
+    assert "改名" in issues[0].message
+
+
+@pytest.mark.parametrize("tool_kind", ["shell", ["calculator"]])
+def test_invalid_tool_kind(tool_kind):
+    s = basic_flow()
+    s.blocks.append(block("t", "tool", tool_kind=tool_kind))
+    s.links.append(link("t", "ag", target_port="tools"))
+    issues = validate_flow(s)
+    assert [(i.block_id, i.code) for i in issues] == [("t", "invalid_setting")]
+
+
+@pytest.mark.parametrize("mode", ["starts_with", {"mode": "contains"}])
+def test_invalid_condition_mode(mode):
+    s = basic_flow()
+    s.blocks[1] = block("c", "condition", mode=mode, value="合約")
+    s.links = [link("in", "c"), link("c", "out", source_port="true")]
+    issues = validate_flow(s)
+    assert [(i.block_id, i.code) for i in issues] == [("c", "invalid_setting")]
+
+
+def test_unconnected_output():
+    s = basic_flow()
+    s.blocks.append(block("unused", "output"))
+    issues = validate_flow(s)
+    assert [(i.block_id, i.code) for i in issues] == [("unused", "unconnected_output")]
 
 
 def test_missing_start():
