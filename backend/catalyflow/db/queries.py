@@ -18,7 +18,7 @@ async def compile_context(session: AsyncSession) -> CompileContext:
     return CompileContext(
         ollama_url=settings.ollama_url,
         knowledge_bases=await knowledge_base_collections(session),
-        database_url_for_vectors=settings.sync_database_url.replace("+psycopg", ""),
+        database_url_for_vectors=settings.sync_database_url,
     )
 
 
