@@ -245,7 +245,10 @@ def test_single_value_input_rejects_second_link():
 
 def test_agent_tools_port_accepts_several_tools():
     s = basic_flow()
-    s.blocks += [block("t1", "tool", tool_kind="calculator"), block("t2", "tool", tool_kind="url_reader")]
+    s.blocks += [
+        block("t1", "tool", tool_kind="calculator"),
+        block("t2", "tool", tool_kind="url_reader"),
+    ]
     s.links += [link("t1", "ag", target_port="tools"), link("t2", "ag", target_port="tools")]
     assert validate_flow(s) == []
 
@@ -258,5 +261,6 @@ def test_block_not_reachable_from_input():
     ]
     s.links.append(link("ag2", "out2"))
     issues = validate_flow(s)
-    assert [(i.block_id, i.code) for i in issues] == [("ag2", "unreachable"), ("out2", "unreachable")]
+    found = [(i.block_id, i.code) for i in issues]
+    assert found == [("ag2", "unreachable"), ("out2", "unreachable")]
 
