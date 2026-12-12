@@ -108,12 +108,20 @@ async def lfx_execute(flow: dict[str, Any], input_value: str, emit: Emit) -> Non
 
 
 def _message_text(build_data: dict[str, Any]) -> str | None:
-    """取出節點輸出的文字；各元件的輸出名稱不同（message、response、prompt…）。"""
-    results = (build_data.get("data") or {}).get("results") or {}
-    ordered = [results.get("message"), *results.values()] if isinstance(results, dict) else []
-    for value in ordered:
-        if isinstance(value, dict):
-            text = (value.get("data") or {}).get("text", value.get("text"))
+    """取出節點輸出的文字。
+
+    對話節點的訊息在 results.message；其他元件（Agent、文件解析…）的文字輸出在
+    outputs.<輸出名稱>.message，型別為 text。
+    """
+    data = build_data.get("data") or {}
+    message = (data.get("results") or {}).get("message")
+    if isinstance(message, dict):
+        text = (message.get("data") or {}).get("text")
+        if isinstance(text, str):
+            return text
+    for output in (data.get("outputs") or {}).values():
+        if isinstance(output, dict) and output.get("type") == "text":
+            text = output.get("message")
             if isinstance(text, str):
                 return text
     return None
