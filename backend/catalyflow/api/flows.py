@@ -1,0 +1,244 @@
+import io
+import json
+import uuid
+import zipfile
+from datetime import datetime
+from typing import Annotated, Any
+
+from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ValidationError
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from catalyflow.compiler.compile import compile_flow
+from catalyflow.db.models import Flow, FlowVersion, utcnow
+from catalyflow.db.queries import (
+    compile_context,
+    get_active_flow,
+    get_version,
+    knowledge_base_collections,
+    latest_version_number,
+)
+from catalyflow.db.session import get_session
+from catalyflow.flowspec.model import FlowSpec, ValidationIssue
+from catalyflow.flowspec.validate import validate_flow
+
+router = APIRouter(prefix="/flows", tags=["flows"])
+Session = Annotated[AsyncSession, Depends(get_session)]
+
+SEGMENT_README = """CatalyFlow 匯出說明
+
+這個流程被切成 {count} 段，每段是一個獨立的 Langflow 流程檔（segment-1.json 起依序執行）。
+CatalyFlow 會在「文件解析」積木之後切段：文件內容要解析完才存在，切段後才能在段與段之間
+檢查解析出的文字。在 Langflow 中使用時，請把前一段的輸出當作下一段的輸入。
+
+由 CatalyFlow 編譯，對應 Langflow {langflow_version}。
+"""
+
+
+class FlowCreate(BaseModel):
+    name: str
+    spec: dict[str, Any]
+
+
+class FlowUpdate(BaseModel):
+    name: str | None = None
+    spec: dict[str, Any]
+
+
+class ValidateRequest(BaseModel):
+    spec: dict[str, Any] | None = None
+
+
+class FlowSummary(BaseModel):
+    id: uuid.UUID
+    name: str
+    version: int
+    created_at: datetime
+    updated_at: datetime
+
+
+class FlowDetail(FlowSummary):
+    spec: dict[str, Any]
+
+
+class VersionInfo(BaseModel):
+    id: uuid.UUID
+    number: int
+    created_at: datetime
+
+
+class IssuesError(Exception):
+    def __init__(self, issues: list[ValidationIssue]):
+        self.issues = issues
+
+
+def issues_response(issues: list[ValidationIssue]) -> JSONResponse:
+    return JSONResponse(status_code=422, content={"issues": [i.model_dump() for i in issues]})
+
+
+def parse_spec(raw: dict[str, Any]) -> tuple[FlowSpec | None, list[ValidationIssue]]:
+    try:
+        return FlowSpec.model_validate(raw), []
+    except ValidationError as exc:
+        where = ".".join(str(p) for p in exc.errors()[0]["loc"])
+        message = f"流程格式不正確（{where}），請重新整理畫布後再儲存。"
+        return None, [ValidationIssue(block_id=None, code="invalid_format", message=message)]
+
+
+async def checked_spec(session: AsyncSession, raw: dict[str, Any]) -> FlowSpec:
+    spec, issues = parse_spec(raw)
+    if spec is not None:
+        known = set(await knowledge_base_collections(session))
+        issues = validate_flow(spec, known_knowledge_bases=known)
+    if issues or spec is None:
+        raise IssuesError(issues)
+    return spec
+
+
+async def require_flow(session: AsyncSession, flow_id: uuid.UUID) -> Flow:
+    flow = await get_active_flow(session, flow_id)
+    if flow is None:
+        raise HTTPException(404, "找不到這個流程，它可能已被封存。請回到流程列表重新選擇。")
+    return flow
+
+
+async def require_version(
+    session: AsyncSession, flow_id: uuid.UUID, number: int | None
+) -> FlowVersion:
+    version = await get_version(session, flow_id, number)
+    if version is None:
+        raise HTTPException(404, f"找不到這個流程的第 {number} 版。")
+    return version
+
+
+@router.post("", status_code=201)
+async def create_flow(body: FlowCreate, session: Session) -> dict[str, Any]:
+    spec = await checked_spec(session, body.spec)
+    flow = Flow(name=body.name.strip() or "未命名流程")
+    session.add(flow)
+    await session.flush()
+    session.add(FlowVersion(flow_id=flow.id, number=1, spec=spec.model_dump(mode="json")))
+    await session.commit()
+    return {"id": str(flow.id), "name": flow.name, "version": 1}
+
+
+@router.get("")
+async def list_flows(session: Session) -> list[FlowSummary]:
+    latest = (
+        select(FlowVersion.flow_id, func.max(FlowVersion.number).label("number"))
+        .group_by(FlowVersion.flow_id)
+        .subquery()
+    )
+    rows = await session.execute(
+        select(Flow, latest.c.number)
+        .join(latest, latest.c.flow_id == Flow.id)
+        .where(Flow.archived.is_(False))
+        .order_by(Flow.updated_at.desc())
+    )
+    return [
+        FlowSummary(
+            id=flow.id,
+            name=flow.name,
+            version=number,
+            created_at=flow.created_at,
+            updated_at=flow.updated_at,
+        )
+        for flow, number in rows.all()
+    ]
+
+
+@router.get("/{flow_id}")
+async def get_flow(flow_id: uuid.UUID, session: Session, version: int | None = None) -> FlowDetail:
+    flow = await require_flow(session, flow_id)
+    found = await require_version(session, flow_id, version)
+    return FlowDetail(
+        id=flow.id,
+        name=flow.name,
+        version=found.number,
+        created_at=flow.created_at,
+        updated_at=flow.updated_at,
+        spec=found.spec,
+    )
+
+
+@router.put("/{flow_id}")
+async def update_flow(flow_id: uuid.UUID, body: FlowUpdate, session: Session) -> dict[str, int]:
+    flow = await require_flow(session, flow_id)
+    spec = await checked_spec(session, body.spec)
+    number = await latest_version_number(session, flow_id) + 1
+    session.add(FlowVersion(flow_id=flow.id, number=number, spec=spec.model_dump(mode="json")))
+    if body.name and body.name.strip():
+        flow.name = body.name.strip()
+    flow.updated_at = utcnow()
+    await session.commit()
+    return {"version": number}
+
+
+@router.get("/{flow_id}/versions")
+async def list_versions(flow_id: uuid.UUID, session: Session) -> list[VersionInfo]:
+    await require_flow(session, flow_id)
+    rows = await session.scalars(
+        select(FlowVersion)
+        .where(FlowVersion.flow_id == flow_id)
+        .order_by(FlowVersion.number.desc())
+    )
+    return [VersionInfo(id=v.id, number=v.number, created_at=v.created_at) for v in rows]
+
+
+@router.post("/{flow_id}/validate")
+async def validate(
+    flow_id: uuid.UUID, session: Session, body: ValidateRequest | None = None
+) -> dict[str, list[ValidationIssue]]:
+    await require_flow(session, flow_id)
+    raw = body.spec if body and body.spec is not None else None
+    if raw is None:
+        raw = (await require_version(session, flow_id, None)).spec
+    spec, issues = parse_spec(raw)
+    if spec is not None:
+        known = set(await knowledge_base_collections(session))
+        issues = validate_flow(spec, known_knowledge_bases=known)
+    return {"issues": issues}
+
+
+@router.get("/{flow_id}/export")
+async def export_flow(flow_id: uuid.UUID, session: Session, version: int | None = None) -> Response:
+    flow = await require_flow(session, flow_id)
+    found = await require_version(session, flow_id, version)
+    compiled = compile_flow(FlowSpec.model_validate(found.spec), await compile_context(session))
+    stem = f"catalyflow-{flow.id.hex[:8]}-v{found.number}"
+    if len(compiled.segments) == 1:
+        content = json.dumps(compiled.segments[0].flow, ensure_ascii=False, indent=2)
+        return Response(
+            content=content.encode(),
+            media_type="application/json",
+            headers={"Content-Disposition": f'attachment; filename="{stem}.json"'},
+        )
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        for segment in compiled.segments:
+            archive.writestr(
+                f"segment-{segment.index + 1}.json",
+                json.dumps(segment.flow, ensure_ascii=False, indent=2),
+            )
+        archive.writestr(
+            "README.txt",
+            SEGMENT_README.format(
+                count=len(compiled.segments), langflow_version=compiled.langflow_version
+            ),
+        )
+    return Response(
+        content=buffer.getvalue(),
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{stem}.zip"'},
+    )
+
+
+@router.delete("/{flow_id}", status_code=204)
+async def archive_flow(flow_id: uuid.UUID, session: Session) -> Response:
+    flow = await require_flow(session, flow_id)
+    flow.archived = True
+    flow.updated_at = utcnow()
+    await session.commit()
+    return Response(status_code=204)

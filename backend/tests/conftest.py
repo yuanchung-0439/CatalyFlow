@@ -1,11 +1,47 @@
-import httpx
-import pytest
+import os
+import tempfile
 
-from catalyflow.api.app import create_app
+TEST_DATABASE_URL = os.environ.get(
+    "TEST_DATABASE_URL",
+    "postgresql+asyncpg://catalyflow:catalyflow@localhost:54329/catalyflow_test",
+)
+os.environ["CATALYFLOW_DATABASE_URL"] = TEST_DATABASE_URL
+os.environ["CATALYFLOW_REDIS_URL"] = os.environ.get("TEST_REDIS_URL", "redis://localhost:63799/15")
+os.environ["CATALYFLOW_DATA_DIR"] = tempfile.mkdtemp(prefix="catalyflow-test-")
+
+import httpx  # noqa: E402
+import pytest  # noqa: E402
+from alembic import command  # noqa: E402
+from alembic.config import Config  # noqa: E402
+from sqlalchemy import text  # noqa: E402
+
+from catalyflow.api.app import create_app  # noqa: E402
+from catalyflow.config import get_settings  # noqa: E402
+from catalyflow.db.models import Base  # noqa: E402
+from catalyflow.db.session import session_factory  # noqa: E402
+
+BACKEND_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+@pytest.fixture(scope="session")
+def _schema():
+    config = Config(os.path.join(BACKEND_DIR, "alembic.ini"))
+    config.attributes["database_url"] = get_settings().sync_database_url
+    command.downgrade(config, "base")
+    command.upgrade(config, "head")
 
 
 @pytest.fixture
-async def client():
+async def db(_schema):
+    yield session_factory()
+    tables = ", ".join(t.name for t in Base.metadata.sorted_tables)
+    async with session_factory()() as session:
+        await session.execute(text(f"TRUNCATE {tables} CASCADE"))
+        await session.commit()
+
+
+@pytest.fixture
+async def client(db):
     app = create_app()
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as c:

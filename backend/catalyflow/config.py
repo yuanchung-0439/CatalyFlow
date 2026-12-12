@@ -12,6 +12,11 @@ class Settings(BaseSettings):
     ollama_url: str = "http://localhost:11434"
     data_dir: Path = Path("./data")
 
+    @property
+    def sync_database_url(self) -> str:
+        """同步驅動（psycopg）用的連線字串，給 Alembic 與向量庫使用。"""
+        return self.database_url.replace("+asyncpg", "+psycopg")
+
 
 @lru_cache
 def get_settings() -> Settings:
