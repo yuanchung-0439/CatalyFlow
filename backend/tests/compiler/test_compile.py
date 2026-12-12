@@ -69,6 +69,13 @@ def test_doc_parse_splits_into_two_segments():
     assert second.output_blocks == ["o1"]
 
 
+def test_doc_parse_keeps_uploaded_file():
+    first = compile_flow(doc_flow(), CTX).segments[0]
+    docling = next(n for n in first.flow["data"]["nodes"] if n["data"]["type"] == "DoclingInline")
+    template = docling["data"]["node"]["template"]
+    assert template["delete_server_file_after_processing"]["value"] is False
+
+
 def test_fan_out_after_doc_parse_feeds_both_agents():
     second = compile_flow(doc_flow(fan_out=True), CTX).segments[1]
     assert {("seg1__input", "a__agent"), ("seg1__input", "b__agent")} <= edge_pairs(second)

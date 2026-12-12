@@ -142,7 +142,13 @@ def expand_block(block: Block, ctx: CompileContext) -> Expansion:
             return Expansion([chat], [], {"in": [(chat["id"], "input_value")]}, {})
         case BlockType.DOC_PARSE:
             ocr = "easyocr" if s.get("ocr") else "None"
-            docling = make_node(f"{bid}__docling", "DoclingInline", pos, ocr_engine=ocr)
+            docling = make_node(
+                f"{bid}__docling",
+                "DoclingInline",
+                pos,
+                ocr_engine=ocr,
+                delete_server_file_after_processing=False,
+            )
             export = make_node(
                 f"{bid}__export",
                 "ExportDoclingDocument",
