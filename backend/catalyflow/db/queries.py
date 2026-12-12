@@ -13,12 +13,12 @@ async def knowledge_base_collections(session: AsyncSession) -> dict[str, str]:
     return {str(kb_id): collection for kb_id, collection in rows.all()}
 
 
-async def compile_context(session: AsyncSession) -> CompileContext:
+async def compile_context(session: AsyncSession, *, for_export: bool = False) -> CompileContext:
     settings = get_settings()
     return CompileContext(
         ollama_url=settings.ollama_url,
         knowledge_bases=await knowledge_base_collections(session),
-        database_url_for_vectors=settings.sync_database_url,
+        database_url_for_vectors="" if for_export else settings.sync_database_url,
     )
 
 

@@ -114,6 +114,43 @@ async def test_doc_parse_flow_exports_zip_with_two_segments(client):
     json.loads(archive.read("segment-2.json"))
 
 
+@pytest.mark.parametrize("segments", [1, 2])
+async def test_knowledge_export_omits_database_url_and_includes_setup(client, segments):
+    created = await client.post("/api/knowledge-bases", json={"name": "合約"})
+    assert created.status_code == 201
+    kb = block("kb", "knowledge", knowledge_base_id=created.json()["id"])
+    spec = echo_spec() if segments == 1 else doc_spec()
+    if segments == 1:
+        spec["blocks"].insert(1, kb)
+        spec["links"] = [link("in", "kb"), link("kb", "out")]
+    else:
+        spec["blocks"][2] = kb
+        spec["links"] = [link("in", "dp"), link("dp", "kb"), link("kb", "out")]
+    flow = await create(client, spec=spec)
+    response = await client.get(f"/api/flows/{flow['id']}/export")
+    assert response.status_code == 200
+    if response.headers["content-type"] == "application/json":
+        data = response.content
+        leaked = get_settings().sync_database_url.encode() in data
+        assert not leaked, "匯出的 JSON 包含資料庫連線字串"
+    assert response.headers["content-type"] == "application/zip"
+    with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
+        assert sorted(archive.namelist()) == [
+            "README.txt", *(f"segment-{i}.json" for i in range(1, segments + 1))
+        ]
+        urls = []
+        for i in range(1, segments + 1):
+            data = archive.read(f"segment-{i}.json")
+            leaked = get_settings().sync_database_url.encode() in data
+            assert not leaked, f"匯出的第 {i} 段包含資料庫連線字串"
+            for node in json.loads(data)["data"]["nodes"]:
+                if node["data"]["type"] == "pgvector":
+                    urls.append(node["data"]["node"]["template"]["pg_server_url"])
+        assert [(url["value"], url["load_from_db"]) for url in urls] == [("", False)]
+        readme = archive.read("README.txt").decode()
+        assert "Langflow" in readme and "自行填入 PostgreSQL 連線字串" in readme
+
+
 async def test_archived_flow_disappears_from_list(client):
     keep = await create(client, name="留下")
     gone = await create(client, name="封存")
