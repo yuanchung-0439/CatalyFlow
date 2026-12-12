@@ -1,3 +1,4 @@
+import importlib.util
 import json
 from pathlib import Path
 
@@ -92,6 +93,15 @@ def test_agent_settings_applied():
     assert agent["system_prompt"]["value"] == "你是分類助理"
     assert model["model_name"]["value"] == "breeze2:8b"
     assert model["base_url"]["value"] == CTX.ollama_url
+
+
+@pytest.mark.parametrize(("ocr", "engine"), [(False, "None"), (True, "rapidocr")])
+def test_doc_parse_ocr_uses_an_installed_engine(ocr, engine):
+    exp = expand_block(blk("dp", "doc_parse", ocr=ocr), CTX)
+    docling = node_by_suffix(exp, "__docling")["data"]["node"]["template"]
+    assert docling["ocr_engine"]["value"] == engine
+    if ocr:
+        assert importlib.util.find_spec(engine) is not None
 
 
 def test_knowledge_uses_collection_and_disables_variable_lookup():

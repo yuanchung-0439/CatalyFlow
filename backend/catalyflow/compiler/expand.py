@@ -141,7 +141,7 @@ def expand_block(block: Block, ctx: CompileContext) -> Expansion:
             chat = make_node(f"{bid}__chat", "ChatOutput", pos)
             return Expansion([chat], [], {"in": [(chat["id"], "input_value")]}, {})
         case BlockType.DOC_PARSE:
-            ocr = "easyocr" if s.get("ocr") else "None"
+            ocr = "rapidocr" if s.get("ocr") else "None"  # rapidocr 隨 docling 安裝
             docling = make_node(
                 f"{bid}__docling",
                 "DoclingInline",
