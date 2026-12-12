@@ -1,0 +1,22 @@
+{
+  "key": "research-assistant",
+  "name": "研究助理",
+  "description": "先從知識庫找出相關段落，再由 Agent 回答，需要算數字時會用計算機。",
+  "knowledge_base": {"name": "CatalyFlow 使用說明", "documents": ["knowledge/catalyflow-guide.md"]},
+  "spec": {
+    "format_version": 1,
+    "blocks": [
+      {"id": "question", "type": "input", "settings": {"label": "問題", "kind": "text"}, "position": {"x": 0, "y": 120}},
+      {"id": "lookup", "type": "knowledge", "settings": {"label": "查使用說明", "knowledge_base_id": "", "top_k": 4}, "position": {"x": 260, "y": 120}},
+      {"id": "calc", "type": "tool", "settings": {"label": "計算機", "tool_kind": "calculator"}, "position": {"x": 260, "y": 320}},
+      {"id": "answer", "type": "agent", "settings": {"label": "回答問題", "model": "breeze2:8b", "temperature": 0.2, "instructions": "你是研究助理。只根據提供的參考資料回答，用繁體中文，答案簡潔。資料中找不到答案時，直接說找不到。需要計算時使用計算機工具。"}, "position": {"x": 560, "y": 160}},
+      {"id": "reply", "type": "output", "settings": {"label": "回答"}, "position": {"x": 840, "y": 160}}
+    ],
+    "links": [
+      {"source": "question", "source_port": "out", "target": "lookup", "target_port": "in"},
+      {"source": "lookup", "source_port": "out", "target": "answer", "target_port": "in"},
+      {"source": "calc", "source_port": "out", "target": "answer", "target_port": "tools"},
+      {"source": "answer", "source_port": "out", "target": "reply", "target_port": "in"}
+    ]
+  }
+}

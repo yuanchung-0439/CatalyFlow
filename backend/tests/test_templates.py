@@ -1,0 +1,117 @@
+import uuid
+from pathlib import Path
+
+import pytest
+from sqlalchemy import func, select
+
+from catalyflow.config import get_settings
+from catalyflow.db.models import Flow, FlowVersion, KbDocument, KnowledgeBase, Run
+from catalyflow.flowspec.model import FlowSpec
+from catalyflow.flowspec.validate import validate_flow
+from catalyflow.runner.pipeline import execute_run
+from catalyflow.templates import import_templates, load_templates, with_knowledge_base
+from tests.pdf import text_pdf
+
+TEMPLATES = get_settings().templates_dir
+
+
+def test_both_templates_exist_and_validate():
+    templates = {t.key: t for t in load_templates(TEMPLATES)}
+    assert set(templates) == {"document-processing", "research-assistant"}
+    doc = FlowSpec.model_validate(templates["document-processing"].spec)
+    assert validate_flow(doc, set()) == []
+    kb_id = str(uuid.uuid4())
+    research = FlowSpec.model_validate(
+        with_knowledge_base(templates["research-assistant"].spec, kb_id)
+    )
+    assert validate_flow(research, {kb_id}) == []
+
+
+def test_template_documents_exist():
+    for template in load_templates(TEMPLATES):
+        for relative in template.documents:
+            assert (TEMPLATES / relative).is_file(), relative
+
+
+async def test_import_twice_creates_each_flow_once(db, queue):
+    first = await import_templates(TEMPLATES, queue)
+    second = await import_templates(TEMPLATES, queue)
+    assert len(first) == 2 and second == []
+    async with db() as session:
+        assert await session.scalar(select(func.count()).select_from(Flow)) == 2
+        assert await session.scalar(select(func.count()).select_from(KnowledgeBase)) == 1
+        assert await session.scalar(select(func.count()).select_from(KbDocument)) == 1
+        kb = (await session.scalars(select(KnowledgeBase))).one()
+        specs = (await session.scalars(select(FlowVersion.spec))).all()
+    knowledge = [b for s in specs for b in s["blocks"] if b["type"] == "knowledge"]
+    assert [b["settings"]["knowledge_base_id"] for b in knowledge] == [str(kb.id)]
+    assert [job[0] for job in queue.jobs] == ["ingest_document"]
+
+
+async def test_templates_listed_by_api(client):
+    response = await client.get("/api/templates")
+    assert response.status_code == 200
+    keys = {t["key"] for t in response.json()}
+    assert keys == {"document-processing", "research-assistant"}
+    assert all(t["name"] and t["description"] and t["spec"]["blocks"] for t in response.json())
+
+
+async def test_listed_template_uses_existing_knowledge_base(client, db, queue):
+    await import_templates(TEMPLATES, queue)
+    async with db() as session:
+        kb = (await session.scalars(select(KnowledgeBase))).one()
+    listed = {t["key"]: t for t in (await client.get("/api/templates")).json()}
+    blocks = listed["research-assistant"]["spec"]["blocks"]
+    lookup = next(b for b in blocks if b["type"] == "knowledge")
+    assert lookup["settings"]["knowledge_base_id"] == str(kb.id)
+    created = await client.post(
+        "/api/flows", json={"name": "研究助理 2", "spec": listed["research-assistant"]["spec"]}
+    )
+    assert created.status_code == 201, created.text
+
+
+CONTRACT = [
+    "SERVICE AGREEMENT",
+    "This agreement is made between Party A, Bright Harbor Ltd., and Party B, Lin Consulting.",
+    "Party B shall provide IT maintenance services to Party A for 12 months.",
+    "Party A shall pay a monthly fee of TWD 50,000 within 10 days of each invoice.",
+    "Either party may terminate this agreement with 30 days written notice.",
+    "Signed by both parties on 1 March 2026.",
+]
+REPORT = [
+    "QUARTERLY SALES REPORT, Q3 2026",
+    "Revenue grew 12 percent compared with the previous quarter.",
+    "The northern region contributed most of the growth.",
+    "Online orders now account for 40 percent of all sales.",
+    "The team recommends more stock for the holiday season.",
+]
+
+
+@pytest.mark.ollama
+async def test_document_template_takes_both_branches(client, db, queue):
+    template = next(t for t in load_templates(TEMPLATES) if t.key == "document-processing")
+    created = await client.post("/api/flows", json={"name": template.name, "spec": template.spec})
+    flow_id = created.json()["id"]
+    files = [
+        ("files", ("contract.pdf", text_pdf(CONTRACT), "application/pdf")),
+        ("files", ("report.pdf", text_pdf(REPORT), "application/pdf")),
+    ]
+    started = await client.post(f"/api/flows/{flow_id}/runs", files=files)
+    assert started.status_code == 201, started.text
+    for job in queue.jobs:
+        if job[0] == "execute_run":
+            await execute_run(uuid.UUID(job[1]), publish=_ignore)
+    async with db() as session:
+        runs = {Path(r.input_ref).name: r for r in (await session.scalars(select(Run))).all()}
+    details = {}
+    for name, run in runs.items():
+        detail = (await client.get(f"/api/runs/{run.id}")).json()
+        assert detail["status"] == "done", (name, detail["error"])
+        details[name] = {o["block_id"] for o in detail["outputs"]}
+    assert "contract_summary" in details["contract.pdf"]
+    assert "summary" in details["report.pdf"]
+    assert "category" in details["contract.pdf"] and "category" in details["report.pdf"]
+
+
+async def _ignore(run_id, message):
+    return None

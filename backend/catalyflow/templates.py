@@ -1,0 +1,136 @@
+"""內建範本：從 templates/ 讀取 CatalyFlow 流程，API 啟動時匯入尚未存在的範本。"""
+
+import asyncio
+import json
+import logging
+import uuid
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from catalyflow.config import get_settings
+from catalyflow.db.models import Flow, FlowVersion, KbDocument, KnowledgeBase
+from catalyflow.db.session import session_factory
+from catalyflow.flowspec.model import BlockType, FlowSpec
+from catalyflow.kb import ingest
+from catalyflow.queue import JobQueue, get_queue
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass
+class Template:
+    key: str
+    name: str
+    description: str
+    spec: dict[str, Any]
+    directory: Path
+    knowledge_base: str | None = None
+    documents: list[str] = field(default_factory=list)
+
+
+def load_templates(directory: Path) -> list[Template]:
+    templates = []
+    for path in sorted(directory.glob("*.json")):
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        kb = raw.get("knowledge_base") or {}
+        templates.append(
+            Template(
+                key=raw["key"],
+                name=raw["name"],
+                description=raw["description"],
+                spec=raw["spec"],
+                directory=directory,
+                knowledge_base=kb.get("name"),
+                documents=list(kb.get("documents", [])),
+            )
+        )
+    return templates
+
+
+def with_knowledge_base(spec: dict[str, Any], kb_id: str) -> dict[str, Any]:
+    """把範本中知識庫積木的 knowledge_base_id 換成實際的知識庫。"""
+    copy = json.loads(json.dumps(spec))
+    for block in copy["blocks"]:
+        if block["type"] == BlockType.KNOWLEDGE.value:
+            block["settings"]["knowledge_base_id"] = kb_id
+    return copy
+
+
+async def find_knowledge_base(session: AsyncSession, name: str) -> KnowledgeBase | None:
+    return await session.scalar(select(KnowledgeBase).where(KnowledgeBase.name == name).limit(1))
+
+
+async def resolved_spec(session: AsyncSession, template: Template) -> dict[str, Any]:
+    if not template.knowledge_base:
+        return template.spec
+    kb = await find_knowledge_base(session, template.knowledge_base)
+    return with_knowledge_base(template.spec, str(kb.id)) if kb else template.spec
+
+
+async def ensure_knowledge_base(
+    session: AsyncSession, template: Template, queue: JobQueue
+) -> KnowledgeBase:
+    """建立範本需要的知識庫，並把範本附的文件排入索引（已存在的文件不重複加入）。"""
+    from catalyflow.api.kb import kb_dir
+
+    assert template.knowledge_base is not None
+    kb = await find_knowledge_base(session, template.knowledge_base)
+    if kb is None:
+        kb_id = uuid.uuid4()
+        kb = KnowledgeBase(id=kb_id, name=template.knowledge_base, collection=f"kb_{kb_id.hex}")
+        await asyncio.to_thread(ingest.vector_store, kb.collection)
+        session.add(kb)
+        await session.commit()
+    existing = set(
+        await session.scalars(select(KbDocument.filename).where(KbDocument.kb_id == kb.id))
+    )
+    jobs = []
+    for relative in template.documents:
+        source = template.directory / relative
+        if source.name in existing or not source.exists():
+            continue
+        doc = KbDocument(id=uuid.uuid4(), kb_id=kb.id, filename=source.name, status="queued")
+        target = kb_dir(kb.id) / str(doc.id) / source.name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(source.read_bytes())
+        session.add(doc)
+        jobs.append((str(doc.id), str(target)))
+    await session.commit()
+    for doc_id, path in jobs:
+        await queue.enqueue("ingest_document", str(kb.id), doc_id, path)
+    return kb
+
+
+async def import_templates(
+    directory: Path | None = None, queue: JobQueue | None = None
+) -> list[uuid.UUID]:
+    """匯入名稱尚不存在的範本流程，回傳新建立的流程 id；重複執行不會重複建立。"""
+    directory = directory or get_settings().templates_dir
+    queue = queue or get_queue()
+    created: list[uuid.UUID] = []
+    async with session_factory()() as session:
+        for template in load_templates(directory):
+            exists = await session.scalar(
+                select(Flow.id).where(Flow.name == template.name).limit(1)
+            )
+            if exists:
+                continue
+            spec = template.spec
+            if template.knowledge_base:
+                kb = await ensure_knowledge_base(session, template, queue)
+                spec = with_knowledge_base(spec, str(kb.id))
+            checked = FlowSpec.model_validate(spec)
+            flow = Flow(name=template.name)
+            session.add(flow)
+            await session.flush()
+            session.add(
+                FlowVersion(flow_id=flow.id, number=1, spec=checked.model_dump(mode="json"))
+            )
+            await session.commit()
+            created.append(flow.id)
+            logger.info("已匯入範本：%s", template.name)
+    return created

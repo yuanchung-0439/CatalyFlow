@@ -1,8 +1,7 @@
-"""產生測試用的最小 PDF（只含英文文字，不依賴外部套件）。"""
+"""產生測試用的 PDF（只含英文文字，不依賴外部套件）。"""
 
 
-def tiny_pdf(text: str) -> bytes:
-    stream = f"BT /F1 18 Tf 72 720 Td ({text}) Tj ET".encode()
+def _pdf(stream: bytes) -> bytes:
     objects = [
         b"<< /Type /Catalog /Pages 2 0 R >>",
         b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
@@ -23,3 +22,14 @@ def tiny_pdf(text: str) -> bytes:
     size = len(objects) + 1
     out += f"trailer\n<< /Size {size} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode()
     return bytes(out)
+
+
+def tiny_pdf(text: str) -> bytes:
+    """單行文字的最小 PDF。"""
+    return _pdf(f"BT /F1 18 Tf 72 720 Td ({text}) Tj ET".encode())
+
+
+def text_pdf(lines: list[str]) -> bytes:
+    """多行文字的 PDF，每行一列。"""
+    body = " ".join(f"({line}) Tj 0 -22 Td" for line in lines)
+    return _pdf(f"BT /F1 12 Tf 60 740 Td {body} ET".encode())
