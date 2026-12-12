@@ -50,7 +50,27 @@ export interface RunProgress {
   steps: StepMap;
 }
 
-/** 訂閱一筆執行的即時進度（SSE）。連線中斷時改用一次查詢補上最終狀態。 */
+const ENDED: RunStatus[] = ["done", "failed"];
+
+/** 套用一個 SSE 事件。執行結束後，晚到的 snapshot 或步驟事件不會把整體狀態改回去。 */
+export function applyRunEvent(progress: RunProgress, event: RunEvent): RunProgress {
+  const ended = ENDED.includes(progress.status);
+  if (event.type === "snapshot") {
+    return {
+      status: ended ? progress.status : event.status,
+      error: ended ? progress.error : event.error,
+      steps: event.steps.reduce(applyStepEvent, progress.steps),
+    };
+  }
+  if (event.type === "run_end") return { ...progress, status: event.status, error: event.error };
+  return {
+    ...progress,
+    status: progress.status === "queued" ? "running" : progress.status,
+    steps: applyStepEvent(progress.steps, event),
+  };
+}
+
+/** 訂閱一筆執行的即時進度（SSE）。連線中斷時改用輪詢補上狀態；切換執行後舊的回應一律丟棄。 */
 export function useRunProgress(runId: string | null, blockIds: string[]): RunProgress | null {
   const [progress, setProgress] = useState<RunProgress | null>(null);
   const key = blockIds.join(",");
@@ -60,32 +80,28 @@ export function useRunProgress(runId: string | null, blockIds: string[]): RunPro
       setProgress(null);
       return;
     }
+    let active = true;
     const ids = key ? key.split(",") : [];
-    setProgress({ status: "queued", error: null, steps: initialSteps(ids) });
-    const apply = (event: RunEvent) =>
-      setProgress((current) => {
-        const base = current ?? { status: "queued" as RunStatus, error: null, steps: initialSteps(ids) };
-        if (event.type === "snapshot") {
-          return {
-            status: event.status,
-            error: event.error,
-            steps: event.steps.reduce(applyStepEvent, base.steps),
-          };
-        }
-        if (event.type === "run_end") return { ...base, status: event.status, error: event.error };
-        return { ...base, status: base.status === "queued" ? "running" : base.status, steps: applyStepEvent(base.steps, event) };
-      });
+    const initial: RunProgress = { status: "queued", error: null, steps: initialSteps(ids) };
+    setProgress(initial);
+    const apply = (event: RunEvent) => {
+      if (active) setProgress((current) => applyRunEvent(current ?? initial, event));
+    };
     let timer: number | undefined;
     const poll = () =>
       api
         .getRun(runId)
         .then((run) => {
+          if (!active) return;
           apply({ type: "snapshot", status: run.status, error: run.error, steps: run.steps });
           if (run.status === "queued" || run.status === "running") timer = window.setTimeout(poll, 3000);
         })
-        .catch(() => (timer = window.setTimeout(poll, 3000)));
+        .catch(() => {
+          if (active) timer = window.setTimeout(poll, 3000);
+        });
     const unsubscribe = api.subscribeRun(runId, apply, poll);
     return () => {
+      active = false;
       unsubscribe();
       window.clearTimeout(timer);
     };

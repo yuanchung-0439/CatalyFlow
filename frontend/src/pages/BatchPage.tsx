@@ -12,16 +12,21 @@ export function BatchPage() {
 
   useEffect(() => {
     let timer: number | undefined;
+    let active = true;
     const load = () =>
       api
         .getBatch(id!)
         .then((b) => {
+          if (!active) return;
           setBatch(b);
           if (b.stats.done + b.stats.failed < b.stats.total) timer = window.setTimeout(load, 3000);
         })
-        .catch((e) => setError(e instanceof ApiError ? e.message : "無法載入這個批次。"));
+        .catch((e) => active && setError(e instanceof ApiError ? e.message : "無法載入這個批次。"));
     load();
-    return () => window.clearTimeout(timer);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
   }, [id]);
 
   if (error) return <section className="page"><h1>找不到這個批次</h1><p className="lede">{error}</p></section>;

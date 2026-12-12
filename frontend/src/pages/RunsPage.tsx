@@ -87,17 +87,22 @@ export function RunsPage() {
 
   useEffect(() => {
     let timer: number | undefined;
+    let active = true;
     const load = () =>
       api
         .listRuns({ flow_id: flowId || undefined, status: status || undefined, limit: 100 })
         .then((list) => {
+          if (!active) return;
           setRuns(list);
           setError(null);
           if (list.some((r) => r.status === "queued" || r.status === "running")) timer = window.setTimeout(load, 3000);
         })
-        .catch((e) => setError(e instanceof ApiError ? e.message : "無法載入執行紀錄。"));
+        .catch((e) => active && setError(e instanceof ApiError ? e.message : "無法載入執行紀錄。"));
     load();
-    return () => window.clearTimeout(timer);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
   }, [flowId, status]);
 
   const rows = useMemo(() => groupRows(runs ?? []), [runs]);

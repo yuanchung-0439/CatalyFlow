@@ -40,16 +40,23 @@ function useBatch(batchId: string | null): Batch | null {
   useEffect(() => {
     if (!batchId) return setBatch(null);
     let timer: number | undefined;
+    let active = true;
     const load = () =>
       api
         .getBatch(batchId)
         .then((b) => {
+          if (!active) return;
           setBatch(b);
           if (b.stats.done + b.stats.failed < b.stats.total) timer = window.setTimeout(load, 3000);
         })
-        .catch(() => (timer = window.setTimeout(load, 5000)));
+        .catch(() => {
+          if (active) timer = window.setTimeout(load, 5000);
+        });
     load();
-    return () => window.clearTimeout(timer);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
   }, [batchId]);
   return batch;
 }
