@@ -70,12 +70,11 @@ export const api = {
     request<FlowDetail>(`/flows/${id}${query({ version })}`),
   createFlow: (name: string, spec: FlowSpec) =>
     request<{ id: string; name: string; version: number }>("/flows", json("POST", { name, spec })),
-  saveFlow: (id: string, spec: FlowSpec, name?: string) =>
-    request<{ version: number }>(`/flows/${id}`, json("PUT", { name, spec })),
-  renameFlow: async (id: string, name: string) => {
-    const flow = await api.getFlow(id);
-    return api.saveFlow(id, flow.spec, name);
-  },
+  /** baseVersion：編輯時所根據的版號；流程已在別處更新時後端回 409。 */
+  saveFlow: (id: string, spec: FlowSpec, name?: string, baseVersion?: number) =>
+    request<{ version: number }>(`/flows/${id}`, json("PUT", { name, spec, base_version: baseVersion })),
+  renameFlow: (id: string, name: string) =>
+    request<{ id: string; name: string; version: number }>(`/flows/${id}`, json("PATCH", { name })),
   archiveFlow: (id: string) => request<void>(`/flows/${id}`, { method: "DELETE" }),
   listVersions: (id: string) => request<FlowVersion[]>(`/flows/${id}/versions`),
   validateFlow: (id: string, spec?: FlowSpec) =>

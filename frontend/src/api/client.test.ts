@@ -53,4 +53,19 @@ describe("api client", () => {
     const [, init] = fetch.mock.calls[0];
     expect(JSON.parse(init.body)).toEqual({ text: "你好" });
   });
+
+  it("renameFlow 只送名稱（PATCH），不重送畫布內容", async () => {
+    const fetch = mockFetch(200, { id: "f", name: "新名", version: 3 });
+    await api.renameFlow("f", "新名");
+    const [url, init] = fetch.mock.calls[0];
+    expect(url).toBe("/api/flows/f");
+    expect(init.method).toBe("PATCH");
+    expect(JSON.parse(init.body)).toEqual({ name: "新名" });
+  });
+
+  it("saveFlow 帶上基準版號，讓後端偵測版本衝突", async () => {
+    const fetch = mockFetch(200, { version: 4 });
+    await api.saveFlow("f", spec, "名", 3);
+    expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({ name: "名", spec, base_version: 3 });
+  });
 });

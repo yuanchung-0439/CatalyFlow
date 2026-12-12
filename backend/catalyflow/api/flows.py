@@ -44,6 +44,11 @@ class FlowCreate(BaseModel):
 class FlowUpdate(BaseModel):
     name: str | None = None
     spec: dict[str, Any]
+    base_version: int | None = None
+
+
+class FlowRename(BaseModel):
+    name: str
 
 
 class ValidateRequest(BaseModel):
@@ -210,14 +215,34 @@ async def get_flow(flow_id: uuid.UUID, session: Session, version: int | None = N
 @router.put("/{flow_id}")
 async def update_flow(flow_id: uuid.UUID, body: FlowUpdate, session: Session) -> dict[str, int]:
     flow = await require_flow(session, flow_id, for_update=True)
+    latest = await latest_version_number(session, flow_id)
+    if body.base_version is not None and body.base_version != latest:
+        raise HTTPException(
+            409, f"這個流程已在別處更新為第 {latest} 版。請重新整理頁面，確認內容後再儲存。"
+        )
     spec = await checked_spec(session, body.spec)
-    number = await latest_version_number(session, flow_id) + 1
+    number = latest + 1
     session.add(FlowVersion(flow_id=flow.id, number=number, spec=spec.model_dump(mode="json")))
     if body.name and body.name.strip():
         flow.name = body.name.strip()
     flow.updated_at = utcnow()
     await session.commit()
     return {"version": number}
+
+
+@router.patch("/{flow_id}")
+async def rename_flow(
+    flow_id: uuid.UUID, body: FlowRename, session: Session
+) -> dict[str, str | int]:
+    name = body.name.strip()
+    if not name:
+        raise HTTPException(400, "請輸入流程名稱。")
+    flow = await require_flow(session, flow_id, for_update=True)
+    version = await latest_version_number(session, flow_id)
+    flow.name = name
+    flow.updated_at = utcnow()
+    await session.commit()
+    return {"id": str(flow.id), "name": flow.name, "version": version}
 
 
 @router.get("/{flow_id}/versions")

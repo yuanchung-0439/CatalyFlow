@@ -185,7 +185,7 @@ function Editor({ flowId }: { flowId: string }) {
     try {
       const spec = specFromCanvas(nodes, edges);
       const token = tracker.beginSave();
-      const result = await api.saveFlow(flowId, spec, name);
+      const result = await api.saveFlow(flowId, spec, name, version);
       setVersion(result.version);
       setDirty(tracker.finishSave(token));
       applyIssues([]);

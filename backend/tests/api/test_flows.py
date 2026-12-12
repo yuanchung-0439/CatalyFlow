@@ -39,6 +39,52 @@ async def test_update_creates_version_2_and_keeps_version_1(client):
     assert [v["number"] for v in versions] == [2, 1]
 
 
+async def test_rename_changes_name_without_creating_version(client):
+    flow = await create(client)
+    url = f"/api/flows/{flow['id']}"
+    assert (await client.put(url, json={"spec": echo_spec()})).status_code == 200
+    saved = (await client.get(url)).json()
+
+    response = await client.patch(url, json={"name": "  新名稱  "})
+    assert response.status_code == 200
+    assert response.json() == {"id": flow["id"], "name": "新名稱", "version": 2}
+    latest = (await client.get(url)).json()
+    assert latest["name"] == "新名稱" and latest["spec"] == saved["spec"]
+    versions = (await client.get(f"{url}/versions")).json()
+    assert [v["number"] for v in versions] == [2, 1]
+
+
+async def test_rename_rejects_blank_name(client):
+    flow = await create(client)
+    url = f"/api/flows/{flow['id']}"
+
+    response = await client.patch(url, json={"name": " \t　"})
+    assert response.status_code == 400
+    assert response.json()["detail"] == "請輸入流程名稱。"
+    assert (await client.get(url)).json()["name"] == flow["name"]
+
+
+async def test_concurrent_updates_from_same_base_reject_one(client):
+    flow = await create(client)
+    url = f"/api/flows/{flow['id']}"
+    names = ["甲的流程", "乙的流程"]
+
+    responses = await asyncio.gather(*(
+        client.put(url, json={"name": name, "spec": echo_spec(), "base_version": 1})
+        for name in names
+    ))
+    assert sorted(response.status_code for response in responses) == [200, 409]
+    saved = next(response for response in responses if response.status_code == 200)
+    conflict = next(response for response in responses if response.status_code == 409)
+    assert saved.json() == {"version": 2}
+    assert conflict.json()["detail"] == (
+        "這個流程已在別處更新為第 2 版。請重新整理頁面，確認內容後再儲存。"
+    )
+    latest = (await client.get(url)).json()
+    assert latest["name"] == names[responses.index(saved)]
+    assert latest["version"] == 2
+
+
 async def test_concurrent_updates_get_distinct_versions(client, monkeypatch):
     flow = await create(client)
     latest = flows.latest_version_number
