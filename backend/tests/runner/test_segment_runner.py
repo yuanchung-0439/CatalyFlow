@@ -10,7 +10,7 @@ from catalyflow.compiler.compile import CompiledSegment, compile_flow
 from catalyflow.compiler.expand import CompileContext
 from catalyflow.flowspec.model import Block, FlowSpec, Link
 from catalyflow.runner.events import StepStatus
-from catalyflow.runner.segment_runner import humanize_error, run_segment
+from catalyflow.runner.segment_runner import enable_ssrf_protection, humanize_error, run_segment
 
 CTX = CompileContext(ollama_url="http://localhost:11434")
 
@@ -189,3 +189,13 @@ async def test_step_output_comes_from_component_outputs():
     events, _ = await collect(seg, script)
     outputs = {e.block_id: e.output for e in events if e.status == StepStatus.DONE}
     assert outputs == {"ag": "玉山", "dp": "解析後的全文"}
+
+
+def test_url_tool_cannot_reach_private_addresses():
+    from lfx.utils.ssrf_protection import SSRFProtectionError, validate_url_for_ssrf
+
+    enable_ssrf_protection()
+    private = ("http://127.0.0.1:5432/", "http://169.254.169.254/latest/meta-data/", "http://10.0.0.1/")
+    for url in private:
+        with pytest.raises(SSRFProtectionError):
+            validate_url_for_ssrf(url, warn_only=False)

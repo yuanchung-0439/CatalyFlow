@@ -59,10 +59,22 @@ def humanize_error(exc: Exception, block_id: str) -> str:
     return f"流程執行失敗{reason}。請檢查流程設定與輸入後重試。"
 
 
+def enable_ssrf_protection() -> None:
+    """讀取網頁工具不得連到內部位址（localhost、私有網段、雲端 metadata）。lfx 預設關閉這項檢查。"""
+    from lfx.services.deps import get_settings_service
+
+    service = get_settings_service()
+    if service is None:
+        raise RuntimeError("lfx 的設定服務沒有初始化，無法啟用內部位址的連線限制。")
+    service.settings.ssrf_protection_enabled = True
+
+
 async def lfx_execute(flow: dict[str, Any], input_value: str, emit: Emit) -> None:
     """以 lfx 執行流程，並把 event manager 的事件轉交給 emit。"""
     from lfx.events.event_manager import create_default_event_manager
     from lfx.run.base import run_flow
+
+    enable_ssrf_protection()
 
     queue: asyncio.Queue[tuple[Any, bytes, float]] = asyncio.Queue()
     manager = create_default_event_manager(queue=queue)
