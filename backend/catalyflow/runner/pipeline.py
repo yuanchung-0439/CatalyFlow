@@ -5,16 +5,19 @@ from collections.abc import Awaitable, Callable
 from functools import lru_cache
 from typing import Any
 
+import httpx
 from redis.asyncio import Redis
 
 from catalyflow.compiler.compile import CompileError, compile_flow
+from catalyflow.compiler.expand import EMBEDDING_MODEL, JUDGE_MODEL
 from catalyflow.config import get_settings
 from catalyflow.db.models import FlowVersion, Run
 from catalyflow.db.queries import compile_context
 from catalyflow.db.session import session_factory
-from catalyflow.flowspec.model import FlowSpec
+from catalyflow.flowspec.model import BlockType, FlowSpec
+from catalyflow.ollama import list_models, with_default_tag
 from catalyflow.runner import persist
-from catalyflow.runner.events import StepEvent
+from catalyflow.runner.events import StepEvent, StepStatus
 from catalyflow.runner.segment_runner import humanize_error, run_segment
 
 logger = logging.getLogger(__name__)
@@ -43,6 +46,35 @@ def step_message(event: StepEvent) -> dict[str, Any]:
         "error": event.error,
         "elapsed_ms": event.elapsed_ms,
     }
+
+
+def models_needed(spec: FlowSpec) -> list[tuple[str, str]]:
+    """回傳（積木 id, 模型名稱），依流程順序列出需要 Ollama 的積木。"""
+    needed = []
+    for block in spec.blocks:
+        if block.type == BlockType.AGENT:
+            needed.append((block.id, str(block.settings.get("model", ""))))
+        elif block.type == BlockType.KNOWLEDGE:
+            needed.append((block.id, EMBEDDING_MODEL))
+        elif block.type == BlockType.CONDITION and block.settings.get("mode") == "llm_judge":
+            needed.append((block.id, JUDGE_MODEL))
+    return needed
+
+
+async def ollama_problem(spec: FlowSpec) -> tuple[str, str] | None:
+    """執行前檢查 Ollama 與模型；有問題時回傳（積木 id, 錯誤訊息）。"""
+    needed = models_needed(spec)
+    if not needed:
+        return None
+    try:
+        installed = {with_default_tag(name) for name in await list_models()}
+    except httpx.HTTPError:
+        url = get_settings().ollama_url
+        return needed[0][0], f"無法連線到 Ollama（{url}），請確認 Ollama 正在執行"
+    for block_id, model in needed:
+        if with_default_tag(model) not in installed:
+            return block_id, f"模型 {model} 尚未下載，請執行 ollama pull {model}"
+    return None
 
 
 async def execute_run(
@@ -76,6 +108,12 @@ async def execute_run(
         await publish(run_id, step_message(event))
 
     try:
+        problem = await ollama_problem(spec)
+        if problem is not None:
+            block_id, message = problem
+            await on_event(StepEvent(block_id, StepStatus.FAILED, error=message))
+            await finish("failed", message)
+            return
         compiled = compile_flow(spec, ctx)
         outputs: dict[str, str] = {}
         current = input_value
