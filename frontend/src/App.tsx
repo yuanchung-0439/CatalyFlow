@@ -1,8 +1,11 @@
 import { Route, Routes } from "react-router-dom";
 import { Layout } from "./components/Layout";
+import { BatchPage } from "./pages/BatchPage";
 import { EditorPage } from "./pages/EditorPage";
 import { FlowsPage } from "./pages/FlowsPage";
 import { HomePage } from "./pages/HomePage";
+import { RunDetailPage } from "./pages/RunDetailPage";
+import { RunsPage } from "./pages/RunsPage";
 
 function NotFound() {
   return (
@@ -20,6 +23,9 @@ export function App() {
         <Route index element={<HomePage />} />
         <Route path="flows" element={<FlowsPage />} />
         <Route path="flows/:id" element={<EditorPage />} />
+        <Route path="runs" element={<RunsPage />} />
+        <Route path="runs/:id" element={<RunDetailPage />} />
+        <Route path="batches/:id" element={<BatchPage />} />
         <Route path="*" element={<NotFound />} />
       </Route>
     </Routes>

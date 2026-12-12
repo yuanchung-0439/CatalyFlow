@@ -9,18 +9,48 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { ApiError, api } from "../api/client";
-import type { BlockType, KnowledgeBase, ValidationIssue } from "../api/types";
+import type { Batch, BlockType, KnowledgeBase, ValidationIssue } from "../api/types";
 import { BLOCKS } from "../canvas/blockTypes";
 import { Canvas } from "../canvas/Canvas";
 import { type BlockNode, canvasFromSpec, newBlockId, removeBlock, specFromCanvas } from "../canvas/convert";
+import { executionOrder } from "../canvas/order";
 import { Palette } from "../canvas/Palette";
+import { toRunStep, useRunProgress } from "../canvas/RunOverlay";
 import { SettingsPanel } from "../canvas/SettingsPanel";
+import { RunDialog } from "../components/RunDialog";
+import { StatusBadge } from "../components/StatusBadge";
 
 function withIssues(nodes: BlockNode[], issues: ValidationIssue[]): BlockNode[] {
   return nodes.map((node) => {
     const mine = issues.filter((i) => i.block_id === node.id);
     return { ...node, data: { ...node.data, issues: mine.length ? mine : undefined } };
   });
+}
+
+interface ActiveRun {
+  runIds: string[];
+  batchId: string | null;
+  names: string[];
+  index: number;
+}
+
+function useBatch(batchId: string | null): Batch | null {
+  const [batch, setBatch] = useState<Batch | null>(null);
+  useEffect(() => {
+    if (!batchId) return setBatch(null);
+    let timer: number | undefined;
+    const load = () =>
+      api
+        .getBatch(batchId)
+        .then((b) => {
+          setBatch(b);
+          if (b.stats.done + b.stats.failed < b.stats.total) timer = window.setTimeout(load, 3000);
+        })
+        .catch(() => (timer = window.setTimeout(load, 5000)));
+    load();
+    return () => window.clearTimeout(timer);
+  }, [batchId]);
+  return batch;
 }
 
 function Editor({ flowId }: { flowId: string }) {
@@ -39,6 +69,12 @@ function Editor({ flowId }: { flowId: string }) {
   const [models, setModels] = useState<string[]>([]);
   const [knowledgeBases, setKnowledgeBases] = useState<KnowledgeBase[]>([]);
   const toastTimer = useRef<number>();
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const [activeRun, setActiveRun] = useState<ActiveRun | null>(null);
+  const runId = activeRun ? activeRun.runIds[activeRun.index] : null;
+  const blockIds = useMemo(() => nodes.map((n) => n.id), [nodes]);
+  const progress = useRunProgress(runId, blockIds);
+  const batch = useBatch(activeRun?.batchId ?? null);
 
   const notify = useCallback((message: string) => {
     setToast(message);
@@ -69,7 +105,33 @@ function Editor({ flowId }: { flowId: string }) {
     return () => window.removeEventListener("beforeunload", warn);
   }, [dirty]);
 
-  const selected = useMemo(() => nodes.find((n) => n.id === selectedId) ?? null, [nodes, selectedId]);
+  const displayNodes = useMemo(
+    () =>
+      progress
+        ? nodes.map((n) => ({
+            ...n,
+            data: { ...n.data, step: progress.steps[n.id] ? toRunStep(n.id, progress.steps[n.id]) : undefined },
+          }))
+        : nodes,
+    [nodes, progress],
+  );
+  const selected = useMemo(
+    () => displayNodes.find((n) => n.id === selectedId) ?? null,
+    [displayNodes, selectedId],
+  );
+  const inputKind = nodes.find((n) => n.data.blockType === "input")?.data.settings.kind === "file" ? "file" : "text";
+
+  function openRun() {
+    if (dirty) return notify("請先儲存，執行的是已儲存的版本。");
+    setDialogOpen(true);
+  }
+
+  async function startRun(input: { text: string } | { files: File[] }) {
+    const result = await api.startRun(flowId, input);
+    const names = "files" in input ? input.files.map((f) => f.name) : [input.text.slice(0, 30)];
+    setActiveRun({ runIds: result.run_ids, batchId: result.batch_id, names, index: 0 });
+    setDialogOpen(false);
+  }
 
   function addBlock(type: BlockType, position?: { x: number; y: number }) {
     const taken = new Set(nodes.map((n) => n.id));
@@ -171,9 +233,10 @@ function Editor({ flowId }: { flowId: string }) {
           </div>
           <button className="btn" type="button" onClick={check} disabled={!loaded}>檢查流程</button>
           <button className="btn" type="button" onClick={exportFlow} disabled={!loaded}>匯出到 Langflow</button>
-          <button className="btn primary" type="button" onClick={save} disabled={!loaded || saving}>
+          <button className="btn" type="button" onClick={save} disabled={!loaded || saving}>
             {saving ? "儲存中…" : "儲存"}
           </button>
+          <button className="btn primary" type="button" onClick={openRun} disabled={!loaded}>執行</button>
         </div>
         {topIssues.length > 0 && (
           <div className="error-banner issues-top" role="alert">
@@ -184,7 +247,7 @@ function Editor({ flowId }: { flowId: string }) {
           <Palette onAdd={(type) => addBlock(type)} />
           <div style={{ position: "relative", minWidth: 0, display: "grid" }}>
             <Canvas
-              nodes={nodes}
+              nodes={displayNodes}
               edges={edges}
               onNodesChange={(changes) => {
                 onNodesChange(changes);
@@ -219,7 +282,45 @@ function Editor({ flowId }: { flowId: string }) {
             </aside>
           )}
         </div>
+        {activeRun && progress && (
+          <div className="runbar" role="status">
+            <StatusBadge status={progress.status} />
+            <div className="progress" aria-label="積木進度">
+              {executionOrder(specFromCanvas(nodes, edges)).map((id) => {
+                const status = progress.steps[id]?.status;
+                return <i key={id} className={status === "done" ? "done" : status === "running" ? "run" : status === "failed" ? "fail" : ""} />;
+              })}
+            </div>
+            {activeRun.runIds.length > 1 ? (
+              <select
+                className="select"
+                aria-label="切換文件"
+                value={activeRun.index}
+                onChange={(e) => setActiveRun({ ...activeRun, index: Number(e.target.value) })}
+              >
+                {activeRun.names.map((name, i) => {
+                  const status = batch?.runs.find((r) => r.id === activeRun.runIds[i])?.status;
+                  const mark = status === "done" ? "完成" : status === "failed" ? "失敗" : status === "running" ? "執行中" : "排隊中";
+                  return <option key={i} value={i}>{name}（{mark}）</option>;
+                })}
+              </select>
+            ) : (
+              <span className="meta">{activeRun.names[0]}</span>
+            )}
+            {batch && (
+              <span className="meta">
+                批次 {batch.stats.done + batch.stats.failed} / {batch.stats.total}，{batch.stats.failed} 份失敗
+              </span>
+            )}
+            {progress.error && <span className="error">{progress.error}</span>}
+            <Link to={activeRun.batchId ? `/batches/${activeRun.batchId}` : `/runs/${runId}`} style={{ marginLeft: "auto" }}>
+              在執行紀錄中查看
+            </Link>
+            <button className="btn quiet" type="button" onClick={() => setActiveRun(null)}>結束檢視</button>
+          </div>
+        )}
       </div>
+      {dialogOpen && <RunDialog kind={inputKind} onSubmit={startRun} onClose={() => setDialogOpen(false)} />}
     </section>
   );
 }
