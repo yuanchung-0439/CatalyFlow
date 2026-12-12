@@ -1,0 +1,133 @@
+import type {
+  Batch,
+  FlowDetail,
+  FlowSpec,
+  FlowStats,
+  FlowSummary,
+  FlowVersion,
+  KnowledgeBase,
+  OllamaStatus,
+  Run,
+  RunDetail,
+  RunEvent,
+  StartRunResult,
+  Template,
+  ValidationIssue,
+} from "./types";
+
+export class ApiError extends Error {
+  constructor(
+    public status: number,
+    message: string,
+    public issues?: ValidationIssue[],
+  ) {
+    super(message);
+    this.name = "ApiError";
+  }
+}
+
+const UNREACHABLE = "無法連線到 CatalyFlow 服務，請確認後端正在執行（./catalyflow status）。";
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch(`/api${path}`, init);
+  } catch {
+    throw new ApiError(0, UNREACHABLE);
+  }
+  if (response.status === 204) return undefined as T;
+  const body = await response.json().catch(() => null);
+  if (!response.ok) {
+    const issues: ValidationIssue[] | undefined = body?.issues;
+    const message =
+      (issues && issues.map((i) => i.message).join(" ")) ||
+      (typeof body?.detail === "string" ? body.detail : null) ||
+      `服務回應錯誤（HTTP ${response.status}）。`;
+    throw new ApiError(response.status, message, issues);
+  }
+  return body as T;
+}
+
+function json(method: string, data: unknown): RequestInit {
+  return { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) };
+}
+
+function query(params: Record<string, string | number | undefined>): string {
+  const entries = Object.entries(params).filter(([, v]) => v !== undefined && v !== "");
+  return entries.length ? `?${new URLSearchParams(entries.map(([k, v]) => [k, String(v)]))}` : "";
+}
+
+function filesForm(files: File[]): FormData {
+  const form = new FormData();
+  for (const file of files) form.append("files", file);
+  return form;
+}
+
+export const api = {
+  listTemplates: () => request<Template[]>("/templates"),
+  listFlows: () => request<FlowSummary[]>("/flows"),
+  getFlow: (id: string, version?: number) =>
+    request<FlowDetail>(`/flows/${id}${query({ version })}`),
+  createFlow: (name: string, spec: FlowSpec) =>
+    request<{ id: string; name: string; version: number }>("/flows", json("POST", { name, spec })),
+  saveFlow: (id: string, spec: FlowSpec, name?: string) =>
+    request<{ version: number }>(`/flows/${id}`, json("PUT", { name, spec })),
+  renameFlow: async (id: string, name: string) => {
+    const flow = await api.getFlow(id);
+    return api.saveFlow(id, flow.spec, name);
+  },
+  archiveFlow: (id: string) => request<void>(`/flows/${id}`, { method: "DELETE" }),
+  listVersions: (id: string) => request<FlowVersion[]>(`/flows/${id}/versions`),
+  validateFlow: (id: string, spec?: FlowSpec) =>
+    request<{ issues: ValidationIssue[] }>(`/flows/${id}/validate`, json("POST", { spec })),
+  flowStats: (id: string) => request<FlowStats>(`/flows/${id}/stats`),
+  exportFlowUrl: (id: string, version?: number) => `/api/flows/${id}/export${query({ version })}`,
+
+  startRun: (id: string, input: { text: string } | { files: File[] }) =>
+    request<StartRunResult>(
+      `/flows/${id}/runs`,
+      "files" in input
+        ? { method: "POST", body: filesForm(input.files) }
+        : json("POST", { text: input.text }),
+    ),
+  listRuns: (params: { flow_id?: string; status?: string; limit?: number } = {}) =>
+    request<Run[]>(`/runs${query(params)}`),
+  getRun: (id: string) => request<RunDetail>(`/runs/${id}`),
+  getBatch: (id: string) => request<Batch>(`/batches/${id}`),
+  /** 訂閱執行進度；連線中斷時關閉並呼叫 onLost，讓呼叫端改用查詢補上狀態。 */
+  subscribeRun: (id: string, onEvent: (event: RunEvent) => void, onLost?: () => void): (() => void) => {
+    const source = new EventSource(`/api/runs/${id}/events`);
+    let ended = false;
+    source.onmessage = (message) => {
+      const event = JSON.parse(message.data) as RunEvent;
+      onEvent(event);
+      if (event.type === "run_end") {
+        ended = true;
+        source.close();
+      }
+    };
+    source.onerror = () => {
+      if (ended) return;
+      source.close();
+      onLost?.();
+    };
+    return () => {
+      ended = true;
+      source.close();
+    };
+  },
+
+  listModels: () => request<{ models: string[] }>("/system/models").then((r) => r.models),
+  ollamaStatus: () => request<OllamaStatus>("/system/ollama"),
+
+  listKnowledgeBases: () => request<KnowledgeBase[]>("/knowledge-bases"),
+  createKnowledgeBase: (name: string) =>
+    request<{ id: string; name: string }>("/knowledge-bases", json("POST", { name })),
+  uploadDocuments: (kbId: string, files: File[]) =>
+    request<{ document_ids: string[] }>(`/knowledge-bases/${kbId}/documents`, {
+      method: "POST",
+      body: filesForm(files),
+    }),
+  deleteDocument: (kbId: string, docId: string) =>
+    request<void>(`/knowledge-bases/${kbId}/documents/${docId}`, { method: "DELETE" }),
+};

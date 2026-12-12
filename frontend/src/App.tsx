@@ -1,0 +1,25 @@
+import { Route, Routes } from "react-router-dom";
+import { Layout } from "./components/Layout";
+import { FlowsPage } from "./pages/FlowsPage";
+import { HomePage } from "./pages/HomePage";
+
+function NotFound() {
+  return (
+    <section className="page">
+      <h1>找不到這個頁面</h1>
+      <p className="lede">網址可能打錯了，請從左側選單重新選擇。</p>
+    </section>
+  );
+}
+
+export function App() {
+  return (
+    <Routes>
+      <Route element={<Layout />}>
+        <Route index element={<HomePage />} />
+        <Route path="flows" element={<FlowsPage />} />
+        <Route path="*" element={<NotFound />} />
+      </Route>
+    </Routes>
+  );
+}

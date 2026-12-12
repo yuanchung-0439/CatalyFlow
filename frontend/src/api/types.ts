@@ -1,0 +1,167 @@
+// 與後端 catalyflow.flowspec.model 及各 API 回應對應的型別。
+
+export type BlockType =
+  | "input"
+  | "doc_parse"
+  | "agent"
+  | "tool"
+  | "knowledge"
+  | "condition"
+  | "approval"
+  | "safety"
+  | "schedule"
+  | "output";
+
+export type PortType = "text" | "document" | "data";
+
+export interface Block {
+  id: string;
+  type: BlockType;
+  settings: Record<string, unknown>;
+  position: { x: number; y: number };
+}
+
+export interface Link {
+  source: string;
+  source_port: string;
+  target: string;
+  target_port: string;
+}
+
+export interface FlowSpec {
+  format_version: 1;
+  blocks: Block[];
+  links: Link[];
+}
+
+export interface ValidationIssue {
+  block_id: string | null;
+  code: string;
+  message: string;
+}
+
+export interface LastRun {
+  status: RunStatus;
+  created_at: string;
+}
+
+export interface FlowSummary {
+  id: string;
+  name: string;
+  version: number;
+  created_at: string;
+  updated_at: string;
+  block_types: BlockType[];
+  last_run: LastRun | null;
+}
+
+export interface Template {
+  key: string;
+  name: string;
+  description: string;
+  spec: FlowSpec;
+}
+
+export interface FlowDetail {
+  id: string;
+  name: string;
+  version: number;
+  created_at: string;
+  updated_at: string;
+  spec: FlowSpec;
+}
+
+/** 同一個流程在 CatalyFlow 與編譯後 Langflow 的規模比較（由後端實際編譯算出）。 */
+export interface FlowStats {
+  blocks: number;
+  components: number;
+  links: number;
+  segments: number;
+}
+
+export interface FlowVersion {
+  id: string;
+  number: number;
+  created_at: string;
+}
+
+export type RunStatus = "queued" | "running" | "done" | "failed";
+export type StepStatus = "pending" | "running" | "done" | "failed";
+
+export interface RunStep {
+  block_id: string;
+  status: StepStatus;
+  output_preview: string | null;
+  error: string | null;
+  elapsed_ms: number | null;
+}
+
+export interface RunOutput {
+  block_id: string;
+  content: string;
+}
+
+export interface Run {
+  id: string;
+  flow_id: string;
+  flow_name: string;
+  version: number;
+  batch_id: string | null;
+  trigger: string;
+  status: RunStatus;
+  input_kind: "text" | "file";
+  input_name: string;
+  error: string | null;
+  created_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+}
+
+export interface RunDetail extends Run {
+  spec: FlowSpec;
+  steps: RunStep[];
+  outputs: RunOutput[];
+}
+
+export interface Batch {
+  id: string;
+  created_at: string;
+  stats: { total: number; queued: number; running: number; done: number; failed: number };
+  runs: Run[];
+}
+
+export interface StartRunResult {
+  batch_id: string | null;
+  run_ids: string[];
+}
+
+/** SSE 事件：先送 snapshot，之後是步驟事件，最後是 run_end。 */
+export type RunEvent =
+  | { type: "snapshot"; status: RunStatus; error: string | null; steps: RunStep[] }
+  | { type: "run_end"; status: RunStatus; error: string | null }
+  | (RunStep & { type?: undefined });
+
+export interface OllamaStatus {
+  reachable: boolean;
+  version: string | null;
+  missing: string[];
+  url: string;
+}
+
+export type DocumentStatus = "queued" | "processing" | "ready" | "failed";
+
+export interface KbDocument {
+  id: string;
+  filename: string;
+  status: DocumentStatus;
+  error: string | null;
+  chunks: number;
+  created_at: string;
+}
+
+export interface KnowledgeBase {
+  id: string;
+  name: string;
+  created_at: string;
+  documents: KbDocument[];
+}
