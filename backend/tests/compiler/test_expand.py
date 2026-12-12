@@ -1,5 +1,6 @@
 import importlib.util
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -102,6 +103,30 @@ def test_doc_parse_ocr_uses_an_installed_engine(ocr, engine):
     assert docling["ocr_engine"]["value"] == engine
     if ocr:
         assert importlib.util.find_spec(engine) is not None
+
+
+@pytest.mark.parametrize(
+    ("answer", "taken"),
+    [
+        ("是", True), ("是的，符合。", True), ("「是」", True),
+        ("否，這不是合約", False), ("不是", False), ("否", False),
+    ],
+)
+def test_llm_judge_routes_only_on_a_yes_answer(answer, taken):
+    exp = expand_block(blk("c", "condition", mode="llm_judge", value="這是合約"), CTX)
+    router = node_by_suffix(exp, "__router")["data"]["node"]["template"]
+    assert router["operator"]["value"] == "regex"
+    # lfx 的路由器以 re.match 比對模型的回答
+    assert bool(re.match(router["match_text"]["value"], answer)) is taken
+
+
+@pytest.mark.parametrize(
+    ("text", "taken"), [("這是一份合約", True), ("合約書", True), ("報告", False)]
+)
+def test_regex_condition_matches_anywhere_in_text(text, taken):
+    exp = expand_block(blk("c", "condition", mode="regex", value="合約"), CTX)
+    router = node_by_suffix(exp, "__router")["data"]["node"]["template"]
+    assert bool(re.match(router["match_text"]["value"], text)) is taken
 
 
 def test_knowledge_uses_collection_and_disables_variable_lookup():

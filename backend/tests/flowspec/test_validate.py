@@ -70,6 +70,15 @@ def test_invalid_condition_mode(mode):
     assert [(i.block_id, i.code) for i in issues] == [("c", "invalid_setting")]
 
 
+def test_invalid_condition_regex():
+    s = basic_flow()
+    s.blocks[1] = block("c", "condition", mode="regex", value="合約([")
+    s.links = [link("in", "c"), link("c", "out", source_port="true")]
+    issues = validate_flow(s)
+    assert [(i.block_id, i.code) for i in issues] == [("c", "invalid_setting")]
+    assert "正規表示式" in issues[0].message
+
+
 @pytest.mark.parametrize("top_k", [0, 21, 2.0, 1.5, "4", True, None])
 def test_invalid_knowledge_top_k(top_k):
     s = basic_flow()

@@ -66,6 +66,14 @@ def validate_flow(
                     f"「{block_label(b)}」的{SETTING_LABELS[key]}不正確，"
                     f"請選擇{'、'.join(allowed)}。",
                 )
+        if b.type == BlockType.CONDITION and b.settings.get("mode") == "regex":
+            try:
+                re.compile(str(b.settings.get("value", "")))
+            except re.error:
+                add(
+                    b.id, "invalid_setting",
+                    f"「{block_label(b)}」的條件內容不是有效的正規表示式，請檢查括號與特殊字元。",
+                )
         if b.type == BlockType.KNOWLEDGE and "top_k" in b.settings:
             top_k = b.settings["top_k"]
             if type(top_k) is not int or not 1 <= top_k <= 20:

@@ -14,6 +14,9 @@ JUDGE_TEMPLATE = (
     "請判斷以下內容是否符合條件，只回答「是」或「否」。\n條件：{condition}\n內容：{text}"
 )
 ROUTER_OPERATORS = {"contains": "contains", "equals": "equals", "regex": "regex"}
+# lfx 的路由器用 re.match（只比對開頭）：模型的回答要以「是」開頭才走「是」，
+# 「否，這不是…」「不是」都不算
+JUDGE_YES = r"\W*是"
 TOOL_COMPONENTS = {"calculator": "CalculatorComponent", "url_reader": "URLComponent"}
 
 Endpoint = tuple[str, str]
@@ -241,6 +244,11 @@ def expand_block(block: Block, ctx: CompileContext) -> Expansion:
     raise ValueError(f"{block.type} 積木尚未支援編譯")
 
 
+def _match_text(mode: str, value: str) -> str:
+    """正規表示式改成在整段文字中搜尋（lfx 的 re.match 只比對開頭）。"""
+    return f"(?s).*?(?:{value})" if mode == "regex" else value
+
+
 def _expand_condition(block: Block, ctx: CompileContext) -> Expansion:
     s, pos, bid = block.settings, block.position, block.id
     exits = {"true": (f"{bid}__router", "true_result"), "false": (f"{bid}__router", "false_result")}
@@ -250,7 +258,7 @@ def _expand_condition(block: Block, ctx: CompileContext) -> Expansion:
             "ConditionalRouter",
             pos,
             operator=ROUTER_OPERATORS[s["mode"]],
-            match_text=str(s["value"]),
+            match_text=_match_text(s["mode"], str(s["value"])),
             case_sensitive=False,
         )
         # 未接 true/false_case_message 時路由器輸出空字串，所以原文也要接進去
@@ -280,8 +288,8 @@ def _expand_condition(block: Block, ctx: CompileContext) -> Expansion:
         f"{bid}__router",
         "ConditionalRouter",
         pos,
-        operator="contains",
-        match_text="是",
+        operator="regex",
+        match_text=JUDGE_YES,
         case_sensitive=False,
     )
     edges = [
