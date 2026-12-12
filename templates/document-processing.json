@@ -7,7 +7,7 @@
     "blocks": [
       {"id": "upload", "type": "input", "settings": {"label": "上傳文件", "kind": "file"}, "position": {"x": 0, "y": 200}},
       {"id": "parse", "type": "doc_parse", "settings": {"label": "解析文件", "ocr": false}, "position": {"x": 260, "y": 200}},
-      {"id": "classify", "type": "agent", "settings": {"label": "判斷文件類別", "model": "breeze2:8b", "temperature": 0.1, "instructions": "你是文件分類員。閱讀使用者提供的文件，判斷它屬於「公文」「合約」「報告」「其他」中的哪一類。第一行只寫類別名稱，第二行用一句話說明理由。"}, "position": {"x": 560, "y": 20}},
+      {"id": "classify", "type": "agent", "settings": {"label": "判斷文件類別", "model": "breeze2:8b", "temperature": 0.1, "instructions": "你是文件分類員。閱讀使用者提供的文件，判斷它屬於「公文」「合約」「報告」「其他」中的哪一類。第一行只寫類別名稱，第二行用一句繁體中文說明理由。"}, "position": {"x": 560, "y": 20}},
       {"id": "category", "type": "output", "settings": {"label": "文件類別"}, "position": {"x": 840, "y": 20}},
       {"id": "is_contract", "type": "condition", "settings": {"label": "是不是合約", "mode": "llm_judge", "value": "這份文件是合約、協議或契約"}, "position": {"x": 560, "y": 260}},
       {"id": "contract_points", "type": "agent", "settings": {"label": "整理合約重點", "model": "breeze2:8b", "temperature": 0.2, "instructions": "你是法務助理。請用繁體中文條列這份合約的重點：雙方當事人、標的、金額與付款方式、期間、違約與終止條款。找不到的項目寫「未載明」，不要自行推測。"}, "position": {"x": 840, "y": 180}},
