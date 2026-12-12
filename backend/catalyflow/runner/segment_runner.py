@@ -109,10 +109,14 @@ async def lfx_execute(flow: dict[str, Any], input_value: str, emit: Emit) -> Non
 
 
 def _message_text(build_data: dict[str, Any]) -> str | None:
-    message = ((build_data.get("data") or {}).get("results") or {}).get("message")
-    if isinstance(message, dict):
-        text = (message.get("data") or {}).get("text")
-        return text if isinstance(text, str) else None
+    """取出節點輸出的文字；各元件的輸出名稱不同（message、response、prompt…）。"""
+    results = (build_data.get("data") or {}).get("results") or {}
+    ordered = [results.get("message"), *results.values()] if isinstance(results, dict) else []
+    for value in ordered:
+        if isinstance(value, dict):
+            text = (value.get("data") or {}).get("text", value.get("text"))
+            if isinstance(text, str):
+                return text
     return None
 
 
@@ -128,6 +132,7 @@ async def run_segment(
             if node["data"]["type"] == "DoclingInline":
                 doc_parse_blocks.add(block)
     finished: dict[str, set[str]] = {block: set() for block in nodes_of}
+    last_text: dict[str, str] = {}
     started_at: dict[str, float] = {}
     result = SegmentResult()
 
@@ -156,11 +161,14 @@ async def run_segment(
             if block not in nodes_of:
                 return
             finished[block].add(node_id)
+            if text is not None:
+                last_text[block] = text
             if block in seg.output_blocks and text is not None:
                 result.outputs[block] = text
             if finished[block] == nodes_of[block]:
                 elapsed = int((time.monotonic() - started_at.get(block, time.monotonic())) * 1000)
-                await report(StepEvent(block, StepStatus.DONE, output=text, elapsed_ms=elapsed))
+                output = last_text.get(block)
+                await report(StepEvent(block, StepStatus.DONE, output=output, elapsed_ms=elapsed))
 
     try:
         await execute(seg.flow, input_value, emit)

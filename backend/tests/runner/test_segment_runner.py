@@ -167,3 +167,16 @@ def test_humanize_unknown_error_keeps_first_line_of_reason():
     assert "traceback details" not in message
     assert "請檢查積木設定與輸入後重試" in message
 
+
+async def test_step_output_comes_from_any_result_key():
+    seg = fake_segment(["ag__model", "ag__agent", "kb__prompt"])
+    agent_done = {"build_data": {"id": "ag__agent", "valid": True,
+                                 "data": {"results": {"response": {"data": {"text": "玉山"}}}}}}
+    prompt_done = {"build_data": {"id": "kb__prompt", "valid": True,
+                                  "data": {"results": {"prompt": {"text": "參考資料"}}}}}
+    script = [("build_start", {"id": "ag__model"}), end("ag__model"),
+              ("build_start", {"id": "ag__agent"}), ("end_vertex", agent_done),
+              ("build_start", {"id": "kb__prompt"}), ("end_vertex", prompt_done)]
+    events, _ = await collect(seg, script)
+    outputs = {e.block_id: e.output for e in events if e.status == StepStatus.DONE}
+    assert outputs == {"ag": "玉山", "kb": "參考資料"}
