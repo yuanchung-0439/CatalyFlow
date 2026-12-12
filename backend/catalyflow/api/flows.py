@@ -97,8 +97,10 @@ async def checked_spec(session: AsyncSession, raw: dict[str, Any]) -> FlowSpec:
     return spec
 
 
-async def require_flow(session: AsyncSession, flow_id: uuid.UUID) -> Flow:
-    flow = await get_active_flow(session, flow_id)
+async def require_flow(
+    session: AsyncSession, flow_id: uuid.UUID, *, for_update: bool = False
+) -> Flow:
+    flow = await get_active_flow(session, flow_id, for_update=for_update)
     if flow is None:
         raise HTTPException(404, "找不到這個流程，它可能已被封存。請回到流程列表重新選擇。")
     return flow
@@ -165,7 +167,7 @@ async def get_flow(flow_id: uuid.UUID, session: Session, version: int | None = N
 
 @router.put("/{flow_id}")
 async def update_flow(flow_id: uuid.UUID, body: FlowUpdate, session: Session) -> dict[str, int]:
-    flow = await require_flow(session, flow_id)
+    flow = await require_flow(session, flow_id, for_update=True)
     spec = await checked_spec(session, body.spec)
     number = await latest_version_number(session, flow_id) + 1
     session.add(FlowVersion(flow_id=flow.id, number=number, spec=spec.model_dump(mode="json")))

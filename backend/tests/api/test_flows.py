@@ -1,8 +1,13 @@
+import asyncio
 import io
 import json
 import zipfile
 
-from tests.specs import doc_spec, echo_spec, text_spec
+import pytest
+
+from catalyflow.api import flows
+from catalyflow.config import get_settings
+from tests.specs import block, doc_spec, echo_spec, link, text_spec
 
 
 async def create(client, name="測試流程", spec=None):
@@ -30,6 +35,35 @@ async def test_update_creates_version_2_and_keeps_version_1(client):
     assert first["version"] == 1 and len(first["spec"]["blocks"]) == 3
     versions = (await client.get(f"/api/flows/{flow['id']}/versions")).json()
     assert [v["number"] for v in versions] == [2, 1]
+
+
+async def test_concurrent_updates_get_distinct_versions(client, monkeypatch):
+    flow = await create(client)
+    latest = flows.latest_version_number
+    both_read = asyncio.Event()
+    reads = []
+
+    async def read_then_wait(session, flow_id):
+        number = await latest(session, flow_id)
+        reads.append(number)
+        if len(reads) == 2:
+            both_read.set()
+        else:
+            try:
+                await asyncio.wait_for(both_read.wait(), timeout=0.25)
+            except TimeoutError:
+                pass
+        return number
+
+    monkeypatch.setattr(flows, "latest_version_number", read_then_wait)
+    responses = await asyncio.gather(
+        *(client.put(f"/api/flows/{flow['id']}", json={"spec": echo_spec()}) for _ in range(2)),
+        return_exceptions=True,
+    )
+    assert [getattr(response, "status_code", None) for response in responses] == [200, 200], (
+        responses
+    )
+    assert sorted(response.json()["version"] for response in responses) == [2, 3]
 
 
 async def test_invalid_spec_returns_422_with_issues(client):

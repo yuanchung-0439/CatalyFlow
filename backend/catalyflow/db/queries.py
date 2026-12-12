@@ -29,8 +29,10 @@ async def latest_version_number(session: AsyncSession, flow_id: uuid.UUID) -> in
     return number or 0
 
 
-async def get_active_flow(session: AsyncSession, flow_id: uuid.UUID) -> Flow | None:
-    flow = await session.get(Flow, flow_id)
+async def get_active_flow(
+    session: AsyncSession, flow_id: uuid.UUID, *, for_update: bool = False
+) -> Flow | None:
+    flow = await session.get(Flow, flow_id, with_for_update=for_update or None)
     return None if flow is None or flow.archived else flow
 
 
