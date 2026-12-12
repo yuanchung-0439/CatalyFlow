@@ -40,9 +40,25 @@ async def db(_schema):
         await session.commit()
 
 
+class FakeQueue:
+    def __init__(self):
+        self.jobs = []
+
+    async def enqueue(self, name, *args):
+        self.jobs.append((name, *args))
+
+
 @pytest.fixture
-async def client(db):
+def queue():
+    return FakeQueue()
+
+
+@pytest.fixture
+async def client(db, queue):
+    from catalyflow.queue import get_queue
+
     app = create_app()
+    app.dependency_overrides[get_queue] = lambda: queue
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as c:
         yield c

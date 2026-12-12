@@ -11,6 +11,8 @@ class Settings(BaseSettings):
     redis_url: str = "redis://localhost:63799/0"
     ollama_url: str = "http://localhost:11434"
     data_dir: Path = Path("./data")
+    worker_concurrency: int = 2
+    max_upload_mb: int = 50
 
     @property
     def sync_database_url(self) -> str:
