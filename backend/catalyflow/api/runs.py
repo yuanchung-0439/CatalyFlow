@@ -19,6 +19,7 @@ from catalyflow.db.models import Batch, Flow, FlowVersion, Run, RunOutput, RunSt
 from catalyflow.db.session import get_session, session_factory
 from catalyflow.flowspec.model import BlockType, FlowSpec
 from catalyflow.queue import JobQueue, get_queue
+from catalyflow.runner import persist
 from catalyflow.runner.pipeline import channel, redis_client
 
 router = APIRouter(tags=["runs"])
@@ -136,18 +137,18 @@ async def create_runs(
             await session.flush()
         runs = []
         for filename, data in contents:
-            run = Run(
+            run_id = uuid.uuid4()
+            target = get_settings().data_dir.resolve() / "uploads" / str(run_id) / filename
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(data)
+            run = persist.create_run(
+                session,
+                run_id=run_id,
                 flow_version_id=version.id,
                 batch_id=batch.id if batch else None,
                 input_kind="file",
-                input_ref="",
+                input_ref=str(target),
             )
-            session.add(run)
-            await session.flush()
-            target = get_settings().data_dir.resolve() / "uploads" / str(run.id) / filename
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(data)
-            run.input_ref = str(target)
             runs.append(run)
         batch_id = str(batch.id) if batch else None
     else:
@@ -162,8 +163,9 @@ async def create_runs(
             )
         if not isinstance(text, str) or not text.strip():
             raise HTTPException(400, "請輸入要處理的文字內容。")
-        run = Run(flow_version_id=version.id, input_kind="text", input_ref=text)
-        session.add(run)
+        run = persist.create_run(
+            session, flow_version_id=version.id, input_kind="text", input_ref=text
+        )
         runs = [run]
         batch_id = None
 

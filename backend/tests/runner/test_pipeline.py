@@ -122,7 +122,7 @@ def test_preview_marks_truncation():
 
 
 def test_only_persist_writes_run_content():
-    for name in ("RunStep(", "RunOutput("):
+    for name in ("Run(", "RunStep(", "RunOutput("):
         found = subprocess.run(
             ["git", "grep", "-l", name, "--", "backend/catalyflow"],
             cwd=REPO, capture_output=True, text=True, check=False,

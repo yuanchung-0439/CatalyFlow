@@ -11,6 +11,26 @@ from catalyflow.runner.events import StepEvent
 PREVIEW_LIMIT = 2000
 
 
+def create_run(
+    session: AsyncSession,
+    *,
+    flow_version_id: uuid.UUID,
+    input_kind: str,
+    input_ref: str,
+    batch_id: uuid.UUID | None = None,
+    run_id: uuid.UUID | None = None,
+) -> Run:
+    run = Run(
+        id=run_id or uuid.uuid4(),
+        flow_version_id=flow_version_id,
+        batch_id=batch_id,
+        input_kind=input_kind,
+        input_ref=input_ref,
+    )
+    session.add(run)
+    return run
+
+
 def preview(text: str | None) -> str | None:
     if text is None or len(text) <= PREVIEW_LIMIT:
         return text
