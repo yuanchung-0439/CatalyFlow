@@ -17,6 +17,7 @@ import { executionOrder } from "../canvas/order";
 import { Palette } from "../canvas/Palette";
 import { toRunStep, useRunProgress } from "../canvas/RunOverlay";
 import { SettingsPanel } from "../canvas/SettingsPanel";
+import { confirmLeave, createDirtyTracker, setUnsavedChanges } from "../unsaved";
 import { RunDialog } from "../components/RunDialog";
 import { StatusBadge } from "../components/StatusBadge";
 
@@ -69,6 +70,11 @@ function Editor({ flowId }: { flowId: string }) {
   const [models, setModels] = useState<string[]>([]);
   const [knowledgeBases, setKnowledgeBases] = useState<KnowledgeBase[]>([]);
   const toastTimer = useRef<number>();
+  const tracker = useRef(createDirtyTracker()).current;
+  const markDirty = useCallback(() => {
+    tracker.changed();
+    setDirty(true);
+  }, [tracker]);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [activeRun, setActiveRun] = useState<ActiveRun | null>(null);
   const runId = activeRun ? activeRun.runIds[activeRun.index] : null;
@@ -97,6 +103,11 @@ function Editor({ flowId }: { flowId: string }) {
     api.listModels().then(setModels).catch(() => setModels([]));
     api.listKnowledgeBases().then(setKnowledgeBases).catch(() => setKnowledgeBases([]));
   }, [flowId, setEdges, setNodes]);
+
+  useEffect(() => {
+    setUnsavedChanges(dirty);
+    return () => setUnsavedChanges(false);
+  }, [dirty]);
 
   useEffect(() => {
     if (!dirty) return;
@@ -146,14 +157,14 @@ function Editor({ flowId }: { flowId: string }) {
     };
     setNodes((current) => [...current.map((n) => ({ ...n, selected: false })), node]);
     setSelectedId(id);
-    setDirty(true);
+    markDirty();
   }
 
   function updateSettings(id: string, settings: Record<string, unknown>) {
     setNodes((current) =>
       current.map((n) => (n.id === id ? { ...n, data: { ...n.data, settings, issues: undefined } } : n)),
     );
-    setDirty(true);
+    markDirty();
   }
 
   function deleteBlock(id: string) {
@@ -161,7 +172,7 @@ function Editor({ flowId }: { flowId: string }) {
     setNodes(next.nodes);
     setEdges(next.edges);
     setSelectedId(null);
-    setDirty(true);
+    markDirty();
   }
 
   function applyIssues(issues: ValidationIssue[]) {
@@ -173,9 +184,10 @@ function Editor({ flowId }: { flowId: string }) {
     setSaving(true);
     try {
       const spec = specFromCanvas(nodes, edges);
+      const token = tracker.beginSave();
       const result = await api.saveFlow(flowId, spec, name);
       setVersion(result.version);
-      setDirty(false);
+      setDirty(tracker.finishSave(token));
       applyIssues([]);
       notify(`已儲存為第 ${result.version} 版。`);
     } catch (e) {
@@ -220,12 +232,19 @@ function Editor({ flowId }: { flowId: string }) {
       <div className="editor">
         <div className="toolbar">
           <div className="title">
-            <Link className="btn quiet" to="/flows" aria-label="回到流程列表">‹ 流程</Link>
+            <Link
+              className="btn quiet"
+              to="/flows"
+              aria-label="回到流程列表"
+              onClick={(e) => confirmLeave() || e.preventDefault()}
+            >
+              ‹ 流程
+            </Link>
             <input
               className="title-input"
               aria-label="流程名稱"
               value={name}
-              onChange={(e) => (setName(e.target.value), setDirty(true))}
+              onChange={(e) => (setName(e.target.value), markDirty())}
             />
             <span className={dirty ? "dirty" : undefined}>
               {loaded ? (dirty ? "有未儲存的變更" : `第 ${version} 版，已儲存`) : "載入中…"}
@@ -251,13 +270,13 @@ function Editor({ flowId }: { flowId: string }) {
               edges={edges}
               onNodesChange={(changes) => {
                 onNodesChange(changes);
-                if (changes.some((c) => c.type === "remove" || (c.type === "position" && c.dragging === false))) setDirty(true);
+                if (changes.some((c) => c.type === "remove" || (c.type === "position" && c.dragging === false))) markDirty();
               }}
               onEdgesChange={(changes) => {
                 onEdgesChange(changes);
-                if (changes.some((c) => c.type === "remove")) setDirty(true);
+                if (changes.some((c) => c.type === "remove")) markDirty();
               }}
-              onConnectEdge={(edge) => (setEdges((current) => addEdge(edge, current)), setDirty(true))}
+              onConnectEdge={(edge) => (setEdges((current) => addEdge(edge, current)), markDirty())}
               onReject={notify}
               onSelect={setSelectedId}
               onDropBlock={addBlock}

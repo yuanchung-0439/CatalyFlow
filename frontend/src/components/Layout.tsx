@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { NavLink, Outlet } from "react-router-dom";
 import { api } from "../api/client";
 import type { OllamaStatus } from "../api/types";
+import { confirmLeave } from "../unsaved";
 
 function OllamaFoot() {
   const [status, setStatus] = useState<OllamaStatus | null>(null);
@@ -88,7 +89,7 @@ const PHASE_TWO = ["審核佇列", "測試比較", "排程"];
 
 export function Brand() {
   return (
-    <NavLink className="brand" to="/">
+    <NavLink className="brand" to="/" onClick={(e) => confirmLeave() || e.preventDefault()}>
       <svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true">
         <path d="M2 22 C 8 22, 9 5, 14 5 S 20 22, 26 22" fill="none" stroke="#5B6479" strokeWidth="2" />
         <path d="M2 22 C 8 22, 10 13, 14 13 S 20 22, 26 22" fill="none" stroke="#A99CFF" strokeWidth="2.4" />
@@ -105,7 +106,7 @@ export function Layout() {
         <Brand />
         <div className="nav">
           {NAV.map((item) => (
-            <NavLink key={item.to} to={item.to} end={item.end}>
+            <NavLink key={item.to} to={item.to} end={item.end} onClick={(e) => confirmLeave() || e.preventDefault()}>
               <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">{item.icon}</svg>
               {item.label}
             </NavLink>
