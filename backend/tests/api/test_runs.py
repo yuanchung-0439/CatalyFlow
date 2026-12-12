@@ -3,7 +3,12 @@ import json
 import uuid
 from pathlib import Path
 
+import pytest
+
+from catalyflow.api import runs
 from catalyflow.db.models import Run
+from catalyflow.runner import persist
+from catalyflow.runner.events import StepEvent, StepStatus
 from catalyflow.runner.pipeline import execute_run, redis_publish
 from tests.pdf import tiny_pdf
 from tests.specs import doc_spec, echo_spec, text_spec
@@ -142,3 +147,54 @@ async def test_events_stream_of_finished_run_ends_immediately(client, queue):
               if line.startswith("data: ")]
     assert events[0]["type"] == "snapshot" and len(events[0]["steps"]) == 2
     assert events[-1]["type"] == "run_end" and events[-1]["status"] == "done"
+
+
+@pytest.mark.parametrize("status", ["done", "failed"])
+async def test_events_stream_recovers_when_redis_run_end_is_missing(
+    client, db, monkeypatch, status
+):
+    flow_id = await create_flow(client, echo_spec())
+    created = await client.post(f"/api/flows/{flow_id}/runs", json={"text": "hi"})
+    run_id = uuid.UUID(created.json()["run_ids"][0])
+    error = "輸出失敗，請重新執行。" if status == "failed" else None
+    redis = runs.redis_client()
+    pubsub = redis.pubsub()
+    polls = 0
+
+    async def wait_without_event(**kwargs):
+        nonlocal polls
+        polls += 1
+        if polls == 1:
+            return None
+        if polls > 2:
+            pytest.fail("執行已是終態，串流仍在等候 Redis 事件")
+        async with db() as session:
+            event = StepEvent("out", StepStatus(status), error=error)
+            await persist.record_step(session, run_id, event)
+            await persist.mark_run(session, run_id, status, error)
+            await session.commit()
+        return None
+
+    monkeypatch.setattr(pubsub, "get_message", wait_without_event)
+    monkeypatch.setattr(redis, "pubsub", lambda: pubsub)
+
+    response = await client.get(f"/api/runs/{run_id}/events")
+    assert response.status_code == 200
+    assert ": keep-alive\n\n" in response.text
+    events = [
+        json.loads(line[6:]) for line in response.text.splitlines() if line.startswith("data: ")
+    ]
+    initial, final, end = events
+    assert initial == {"type": "snapshot", "status": "queued", "error": None, "steps": []}
+    assert final == {
+        "type": "snapshot",
+        "status": status,
+        "error": error,
+        "steps": [
+            {
+                "block_id": "out", "status": status, "error": error,
+                "output_preview": None, "elapsed_ms": None,
+            }
+        ],
+    }
+    assert end == {"type": "run_end", "status": status, "error": error}

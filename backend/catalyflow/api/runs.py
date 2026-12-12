@@ -28,6 +28,7 @@ Queue = Annotated[JobQueue, Depends(get_queue)]
 
 SUPPORTED_EXTENSIONS = (".pdf", ".docx", ".pptx", ".xlsx", ".md", ".txt", ".png", ".jpg", ".jpeg")
 SUPPORTED_TEXT = "、".join(SUPPORTED_EXTENSIONS)
+TERMINAL_STATUSES = {"done", "failed"}
 
 
 class StepOut(BaseModel):
@@ -245,6 +246,17 @@ def sse(message: dict[str, Any]) -> str:
     return f"data: {json.dumps(message, ensure_ascii=False, default=str)}\n\n"
 
 
+def snapshot(detail: RunDetail) -> str:
+    return sse(
+        {
+            "type": "snapshot",
+            "status": detail.status,
+            "error": detail.error,
+            "steps": [step.model_dump() for step in detail.steps],
+        }
+    )
+
+
 @router.get("/runs/{run_id}/events")
 async def run_events(run_id: uuid.UUID) -> StreamingResponse:
     async with session_factory()() as session:
@@ -256,26 +268,24 @@ async def run_events(run_id: uuid.UUID) -> StreamingResponse:
         try:
             async with session_factory()() as session:
                 detail = await load_detail(session, run_id)
-            yield sse(
-                {
-                    "type": "snapshot",
-                    "status": detail.status,
-                    "error": detail.error,
-                    "steps": [s.model_dump() for s in detail.steps],
-                }
-            )
-            if detail.status in {"done", "failed"}:
-                yield sse({"type": "run_end", "status": detail.status, "error": detail.error})
-                return
-            while True:
+            yield snapshot(detail)
+            while detail.status not in TERMINAL_STATUSES:
                 message = await pubsub.get_message(ignore_subscribe_messages=True, timeout=15)
                 if message is None:
-                    yield ": keep-alive\n\n"
+                    async with session_factory()() as session:
+                        status = await session.scalar(select(Run.status).where(Run.id == run_id))
+                        if status in TERMINAL_STATUSES:
+                            detail = await load_detail(session, run_id)
+                    if detail.status in TERMINAL_STATUSES:
+                        yield snapshot(detail)
+                    else:
+                        yield ": keep-alive\n\n"
                     continue
                 payload = json.loads(message["data"])
                 yield sse(payload)
                 if payload.get("type") == "run_end":
                     return
+            yield sse({"type": "run_end", "status": detail.status, "error": detail.error})
         except asyncio.CancelledError:
             raise
         finally:
