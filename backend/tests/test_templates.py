@@ -48,6 +48,31 @@ async def test_import_twice_creates_each_flow_once(db, queue):
     assert [job[0] for job in queue.jobs] == ["ingest_document"]
 
 
+@pytest.mark.parametrize("legacy", [False, True], ids=["imported", "legacy"])
+async def test_renamed_template_is_not_imported_again(client, db, queue, legacy):
+    template = next(t for t in load_templates(TEMPLATES) if t.key == "document-processing")
+    if legacy:
+        created = await client.post(
+            "/api/flows", json={"name": template.name, "spec": template.spec}
+        )
+        assert created.status_code == 201, created.text
+        flow_id = uuid.UUID(created.json()["id"])
+        assert len(await import_templates(TEMPLATES, queue)) == 1
+    else:
+        assert len(await import_templates(TEMPLATES, queue)) == 2
+        async with db() as session:
+            ids = await session.scalars(select(Flow.id).where(Flow.name == template.name))
+            flow_id = ids.one()
+
+    renamed = await client.patch(f"/api/flows/{flow_id}", json={"name": "我的文件流程"})
+    assert renamed.status_code == 200, renamed.text
+    assert await import_templates(TEMPLATES, queue) == []
+    async with db() as session:
+        flow = await session.get(Flow, flow_id)
+        assert (flow.name, flow.template_key) == ("我的文件流程", template.key)
+        assert await session.scalar(select(func.count()).select_from(Flow)) == 2
+
+
 async def test_templates_listed_by_api(client):
     response = await client.get("/api/templates")
     assert response.status_code == 200

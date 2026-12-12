@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from catalyflow.config import get_settings
@@ -108,29 +109,45 @@ async def ensure_knowledge_base(
 async def import_templates(
     directory: Path | None = None, queue: JobQueue | None = None
 ) -> list[uuid.UUID]:
-    """匯入名稱尚不存在的範本流程，回傳新建立的流程 id；重複執行不會重複建立。"""
+    """依範本識別鍵匯入流程，為同名舊流程補上識別鍵，回傳新建立的流程 id。"""
     directory = directory or get_settings().templates_dir
     queue = queue or get_queue()
     created: list[uuid.UUID] = []
     async with session_factory()() as session:
         for template in load_templates(directory):
             exists = await session.scalar(
-                select(Flow.id).where(Flow.name == template.name).limit(1)
+                select(Flow.id).where(Flow.template_key == template.key)
             )
-            if exists:
+            if exists is not None:
+                continue
+            legacy = await session.scalar(
+                select(Flow)
+                .where(Flow.name == template.name, Flow.template_key.is_(None))
+                .order_by(Flow.created_at, Flow.id)
+                .limit(1)
+                .with_for_update()
+            )
+            if legacy is not None:
+                legacy.template_key = template.key
+                await session.commit()
                 continue
             spec = template.spec
             if template.knowledge_base:
                 kb = await ensure_knowledge_base(session, template, queue)
                 spec = with_knowledge_base(spec, str(kb.id))
             checked = FlowSpec.model_validate(spec)
-            flow = Flow(name=template.name)
-            session.add(flow)
-            await session.flush()
+            flow_id = await session.scalar(
+                insert(Flow)
+                .values(name=template.name, template_key=template.key)
+                .on_conflict_do_nothing(index_elements=[Flow.template_key])
+                .returning(Flow.id)
+            )
+            if flow_id is None:
+                continue
             session.add(
-                FlowVersion(flow_id=flow.id, number=1, spec=checked.model_dump(mode="json"))
+                FlowVersion(flow_id=flow_id, number=1, spec=checked.model_dump(mode="json"))
             )
             await session.commit()
-            created.append(flow.id)
+            created.append(flow_id)
             logger.info("已匯入範本：%s", template.name)
     return created

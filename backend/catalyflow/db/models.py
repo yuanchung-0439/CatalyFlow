@@ -27,9 +27,11 @@ def timestamp(nullable: bool = False) -> Mapped[Any]:
 
 class Flow(Base):
     __tablename__ = "flows"
+    __table_args__ = (UniqueConstraint("template_key", name="uq_flows_template_key"),)
 
     id: Mapped[uuid.UUID] = uuid_pk()
     name: Mapped[str] = mapped_column(String(200))
+    template_key: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = timestamp()
     updated_at: Mapped[datetime] = timestamp()
     archived: Mapped[bool] = mapped_column(Boolean, default=False)
