@@ -11,7 +11,7 @@ from pydantic import BaseModel, ValidationError
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from catalyflow.compiler.compile import compile_flow
+from catalyflow.compiler.compile import compile_flow, flow_stats
 from catalyflow.db.models import Flow, FlowVersion, utcnow
 from catalyflow.db.queries import (
     compile_context,
@@ -148,6 +148,16 @@ async def list_flows(session: Session) -> list[FlowSummary]:
         )
         for flow, number in rows.all()
     ]
+
+
+@router.get("/{flow_id}/stats")
+async def get_flow_stats(
+    flow_id: uuid.UUID, session: Session, version: int | None = None
+) -> dict[str, int]:
+    await require_flow(session, flow_id)
+    found = await require_version(session, flow_id, version)
+    spec = FlowSpec.model_validate(found.spec)
+    return flow_stats(spec, compile_flow(spec, await compile_context(session, for_export=True)))
 
 
 @router.get("/{flow_id}")

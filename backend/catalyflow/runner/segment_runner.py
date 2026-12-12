@@ -10,7 +10,7 @@ from typing import Any
 
 from lfx.run.base import RunError
 
-from catalyflow.compiler.compile import CompiledSegment
+from catalyflow.compiler.compile import SYNTHETIC_NODE, CompiledSegment
 from catalyflow.compiler.expand import block_id_of
 from catalyflow.config import get_settings
 from catalyflow.runner.events import StepEvent, StepStatus
@@ -21,7 +21,6 @@ Emit = Callable[[str, dict[str, Any]], Awaitable[None]]
 Execute = Callable[[dict[str, Any], str, Emit], Awaitable[None]]
 OnEvent = Callable[[StepEvent], Awaitable[None]]
 
-SYNTHETIC_NODE = re.compile(r"^seg\d+__(input|handoff)$")
 MODEL_MISSING = re.compile(r"model ['\"]?([\w.:/\-]+)['\"]? not found", re.IGNORECASE)
 UNREACHABLE = ("connection refused", "connecterror", "failed to connect", "cannot connect")
 

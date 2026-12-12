@@ -1,3 +1,4 @@
+import re
 from dataclasses import dataclass
 from typing import Any
 
@@ -13,6 +14,8 @@ from catalyflow.compiler.expand import (
 from catalyflow.compiler.segment import Segment, split_segments
 from catalyflow.flowspec.model import BlockType, FlowSpec, ValidationIssue
 from catalyflow.flowspec.validate import validate_flow
+
+SYNTHETIC_NODE = re.compile(r"^seg\d+__(input|handoff)$")
 
 
 class CompileError(Exception):
@@ -81,3 +84,21 @@ def _compile_segment(
         "data": {"nodes": nodes, "edges": edges, "viewport": {"x": 0, "y": 0, "zoom": 1}},
     }
     return CompiledSegment(index=seg.index, flow=flow, output_blocks=outputs)
+
+
+def flow_stats(spec: FlowSpec, compiled: CompiledFlow) -> dict[str, int]:
+    """同一個流程在 Langflow 裡要幾個元件、幾條連線（不含 CatalyFlow 切段用的接手節點）。
+
+    跨段的連線在 Langflow 裡是一條直接的線：只計 seg 輸入節點連出的那一段，不計連進 handoff 的。
+    """
+    components = links = 0
+    for segment in compiled.segments:
+        data = segment.flow["data"]
+        components += sum(1 for n in data["nodes"] if not SYNTHETIC_NODE.match(n["id"]))
+        links += sum(1 for e in data["edges"] if not SYNTHETIC_NODE.match(e["target"]))
+    return {
+        "blocks": len(spec.blocks),
+        "components": components,
+        "links": links,
+        "segments": len(compiled.segments),
+    }

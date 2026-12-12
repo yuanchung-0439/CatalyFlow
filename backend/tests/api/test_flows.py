@@ -165,3 +165,10 @@ async def test_unknown_flow_returns_404_with_message(client):
     response = await client.get("/api/flows/00000000-0000-0000-0000-000000000000")
     assert response.status_code == 404
     assert "找不到" in response.json()["detail"]
+
+
+async def test_flow_stats_count_langflow_components_without_segment_plumbing(client):
+    flow = await create(client, spec=doc_spec())
+    stats = (await client.get(f"/api/flows/{flow['id']}/stats")).json()
+    # 輸入 1 + 文件解析 3 + Agent 2 + 輸出 1；段與段之間的接手節點不算
+    assert stats == {"blocks": 4, "components": 7, "links": 6, "segments": 2}
