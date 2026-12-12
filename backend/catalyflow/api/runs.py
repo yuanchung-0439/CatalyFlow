@@ -94,7 +94,7 @@ def start_kind(spec: FlowSpec) -> str:
     return str(start.settings.get("kind", "text"))
 
 
-def check_upload(upload: UploadFile, size: int) -> None:
+def check_upload(upload: UploadFile, size: int) -> str:
     name = upload.filename or "未命名檔案"
     limit = get_settings().max_upload_mb
     if not name.lower().endswith(SUPPORTED_EXTENSIONS):
@@ -105,6 +105,8 @@ def check_upload(upload: UploadFile, size: int) -> None:
         raise HTTPException(
             400, f"「{name}」超過單檔上限 {limit} MB。支援的格式：{SUPPORTED_TEXT}。"
         )
+    filename = Path(name).name
+    return f"{filename[:-4]}.jpeg" if filename.lower().endswith(".jpg") else filename
 
 
 @router.post("/flows/{flow_id}/runs", status_code=201)
@@ -126,8 +128,7 @@ async def create_runs(
         contents = []
         for upload in uploads:
             data = await upload.read()
-            check_upload(upload, len(data))
-            contents.append((Path(upload.filename or "upload").name, data))
+            contents.append((check_upload(upload, len(data)), data))
         batch = None
         if len(contents) > 1:
             batch = Batch(flow_version_id=version.id, total=len(contents))

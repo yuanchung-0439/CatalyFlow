@@ -1,7 +1,9 @@
 import asyncio
 import json
 import uuid
+from pathlib import Path
 
+from catalyflow.db.models import Run
 from catalyflow.runner.pipeline import execute_run, redis_publish
 from tests.pdf import tiny_pdf
 from tests.specs import doc_spec, echo_spec, text_spec
@@ -41,6 +43,20 @@ async def test_unsupported_and_empty_files_are_rejected(client, queue):
         assert "支援的格式" in response.json()["detail"]
         assert name in response.json()["detail"]
     assert queue.jobs == []
+
+
+async def test_jpg_run_upload_is_saved_as_jpeg(client, db):
+    flow_id = await create_flow(client, doc_spec())
+    data = b"\xff\xd8\xff\xd9"
+    response = await client.post(
+        f"/api/flows/{flow_id}/runs", files={"files": ("掃描.JPG", data, "image/jpeg")}
+    )
+    assert response.status_code == 201
+    async with db() as session:
+        run = await session.get(Run, uuid.UUID(response.json()["run_ids"][0]))
+        path = Path(run.input_ref)
+    assert path.name == "掃描.jpeg"
+    assert path.read_bytes() == data
 
 
 async def test_batch_with_broken_pdf_fails_only_that_run(client, queue):

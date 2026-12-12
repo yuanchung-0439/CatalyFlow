@@ -93,8 +93,7 @@ async def upload_documents(
     contents = []
     for upload in uploads:
         data = await upload.read()
-        check_upload(upload, len(data))
-        contents.append((Path(upload.filename or "upload").name, data))
+        contents.append((check_upload(upload, len(data)), data))
     jobs = []
     for filename, data in contents:
         doc = KbDocument(id=uuid.uuid4(), kb_id=kb_id, filename=filename, status="queued")
