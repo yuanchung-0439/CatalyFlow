@@ -66,9 +66,29 @@ def validate_flow(
                     f"「{block_label(b)}」的{SETTING_LABELS[key]}不正確，"
                     f"請選擇{'、'.join(allowed)}。",
                 )
+        if b.type == BlockType.KNOWLEDGE and "top_k" in b.settings:
+            top_k = b.settings["top_k"]
+            if type(top_k) is not int or not 1 <= top_k <= 20:
+                add(
+                    b.id, "invalid_setting",
+                    f"「{block_label(b)}」的檢索筆數（top_k）必須是 1 到 20 的整數。",
+                )
+        if b.type == BlockType.AGENT and "temperature" in b.settings:
+            temperature = b.settings["temperature"]
+            if type(temperature) not in (int, float) or not 0 <= temperature <= 2:
+                add(
+                    b.id, "invalid_setting",
+                    f"「{block_label(b)}」的溫度（temperature）必須是 0 到 2 的數字。",
+                )
         kb = b.settings.get("knowledge_base_id")
-        if b.type == BlockType.KNOWLEDGE and known_knowledge_bases is not None and kb:
-            if kb not in known_knowledge_bases:
+        if b.type == BlockType.KNOWLEDGE and kb not in (None, ""):
+            if not isinstance(kb, str):
+                add(
+                    b.id,
+                    "invalid_setting",
+                    f"「{block_label(b)}」的知識庫設定格式不正確，請重新選擇知識庫。",
+                )
+            elif known_knowledge_bases is not None and kb not in known_knowledge_bases:
                 add(
                     b.id,
                     "unknown_knowledge_base",

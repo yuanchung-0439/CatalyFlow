@@ -1,12 +1,14 @@
 import asyncio
 import io
 import json
+import uuid
 import zipfile
 
 import pytest
 
 from catalyflow.api import flows
 from catalyflow.config import get_settings
+from catalyflow.db.models import FlowVersion
 from tests.specs import block, doc_spec, echo_spec, link, text_spec
 
 
@@ -184,3 +186,44 @@ async def test_flow_stats_count_langflow_components_without_segment_plumbing(cli
     stats = (await client.get(f"/api/flows/{flow['id']}/stats")).json()
     # 輸入 1 + 文件解析 3 + Agent 2 + 輸出 1；段與段之間的接手節點不算
     assert stats == {"blocks": 4, "components": 7, "links": 6, "segments": 2}
+
+
+@pytest.mark.parametrize(
+    ("invalid_value", "issue_code", "block_id"),
+    [
+        ("missing_output", "missing_output", None),
+        ("temperature", "invalid_setting", "ag"),
+        ("knowledge_base_id", "invalid_setting", "kb"),
+        ("block_type", "invalid_format", None),
+    ],
+)
+async def test_flow_stats_returns_issues_for_uncompilable_version(
+    client, db, invalid_value, issue_code, block_id
+):
+    flow = await create(client)
+    url = f"/api/flows/{flow['id']}/stats"
+    spec = text_spec()
+    if invalid_value == "missing_output":
+        spec["blocks"].pop()
+        spec["links"].pop()
+    elif invalid_value == "temperature":
+        spec["blocks"][1]["settings"]["temperature"] = "高溫"
+    elif invalid_value == "knowledge_base_id":
+        spec["blocks"].insert(1, block("kb", "knowledge", knowledge_base_id=[]))
+        spec["links"] = [link("in", "kb"), link("kb", "ag"), link("ag", "out")]
+    else:
+        spec["blocks"][1]["type"] = "unknown"
+    async with db() as session:
+        session.add(FlowVersion(flow_id=uuid.UUID(flow["id"]), number=2, spec=spec))
+        await session.commit()
+
+    response = await client.get(url, params={"version": 2})
+    assert response.status_code == 422
+    issues = response.json()["issues"]
+    assert [issue["code"] for issue in issues] == [issue_code]
+    assert issues[0]["block_id"] == block_id
+    if invalid_value == "temperature":
+        assert "Agent" in issues[0]["message"] and "temperature" in issues[0]["message"]
+    elif invalid_value == "knowledge_base_id":
+        assert "知識庫" in issues[0]["message"] and "重新選擇" in issues[0]["message"]
+    assert (await client.get(url, params={"version": 1})).status_code == 200

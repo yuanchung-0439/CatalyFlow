@@ -70,6 +70,39 @@ def test_invalid_condition_mode(mode):
     assert [(i.block_id, i.code) for i in issues] == [("c", "invalid_setting")]
 
 
+@pytest.mark.parametrize("top_k", [0, 21, 2.0, 1.5, "4", True, None])
+def test_invalid_knowledge_top_k(top_k):
+    s = basic_flow()
+    s.blocks.append(
+        block("kb", "knowledge", knowledge_base_id="kb-x", label="合約檢索", top_k=top_k)
+    )
+    s.links = [link("in", "kb"), link("kb", "ag"), link("ag", "out")]
+
+    issues = validate_flow(s, known_knowledge_bases={"kb-x"})
+    assert [(i.block_id, i.code) for i in issues] == [("kb", "invalid_setting")]
+    assert "合約檢索" in issues[0].message and "top_k" in issues[0].message
+
+
+@pytest.mark.parametrize("temperature", [-0.1, 2.1, "0.5", True, None, float("nan"), float("inf")])
+def test_invalid_agent_temperature(temperature):
+    s = basic_flow()
+    s.blocks[1].settings["temperature"] = temperature
+
+    issues = validate_flow(s)
+    assert [(i.block_id, i.code) for i in issues] == [("ag", "invalid_setting")]
+    assert "摘要 Agent" in issues[0].message and "temperature" in issues[0].message
+
+
+@pytest.mark.parametrize(("top_k", "temperature"), [(1, 0), (20, 2), (4, 0.5)])
+def test_valid_numeric_settings(top_k, temperature):
+    s = basic_flow()
+    s.blocks[1].settings["temperature"] = temperature
+    s.blocks.append(block("kb", "knowledge", knowledge_base_id="kb-x", top_k=top_k))
+    s.links = [link("in", "kb"), link("kb", "ag"), link("ag", "out")]
+
+    assert validate_flow(s, known_knowledge_bases={"kb-x"}) == []
+
+
 def test_unconnected_output():
     s = basic_flow()
     s.blocks.append(block("unused", "output"))
@@ -181,3 +214,12 @@ def test_unknown_knowledge_base():
     s.links = [link("in", "kb"), link("kb", "ag"), link("ag", "out")]
     assert validate_flow(s, known_knowledge_bases={"kb-y"})[0].code == "unknown_knowledge_base"
     assert validate_flow(s) == []
+
+
+def test_invalid_knowledge_base_id_type():
+    s = basic_flow()
+    s.blocks.append(block("kb", "knowledge", knowledge_base_id=[]))
+    s.links = [link("in", "kb"), link("kb", "ag"), link("ag", "out")]
+
+    issues = validate_flow(s)
+    assert [(issue.block_id, issue.code) for issue in issues] == [("kb", "invalid_setting")]
