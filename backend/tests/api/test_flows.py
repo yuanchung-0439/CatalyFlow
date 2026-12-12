@@ -167,6 +167,18 @@ async def test_unknown_flow_returns_404_with_message(client):
     assert "找不到" in response.json()["detail"]
 
 
+async def test_flow_list_has_block_types_and_last_run(client, queue):
+    flow = await create(client, spec=echo_spec())
+    listed = (await client.get("/api/flows")).json()
+    assert listed[0]["block_types"] == ["input", "output"]
+    assert listed[0]["last_run"] is None
+    started = await client.post(f"/api/flows/{flow['id']}/runs", json={"text": "hi"})
+    assert started.status_code == 201
+    listed = (await client.get("/api/flows")).json()
+    assert listed[0]["last_run"]["status"] == "queued"
+    assert listed[0]["last_run"]["created_at"]
+
+
 async def test_flow_stats_count_langflow_components_without_segment_plumbing(client):
     flow = await create(client, spec=doc_spec())
     stats = (await client.get(f"/api/flows/{flow['id']}/stats")).json()

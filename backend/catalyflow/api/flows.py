@@ -12,7 +12,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from catalyflow.compiler.compile import compile_flow, flow_stats
-from catalyflow.db.models import Flow, FlowVersion, utcnow
+from catalyflow.db.models import Flow, FlowVersion, Run, utcnow
 from catalyflow.db.queries import (
     compile_context,
     get_active_flow,
@@ -56,6 +56,16 @@ class FlowSummary(BaseModel):
     version: int
     created_at: datetime
     updated_at: datetime
+
+
+class LastRun(BaseModel):
+    status: str
+    created_at: datetime
+
+
+class FlowListItem(FlowSummary):
+    block_types: list[str]
+    last_run: LastRun | None
 
 
 class FlowDetail(FlowSummary):
@@ -126,27 +136,43 @@ async def create_flow(body: FlowCreate, session: Session) -> dict[str, Any]:
 
 
 @router.get("")
-async def list_flows(session: Session) -> list[FlowSummary]:
+async def list_flows(session: Session) -> list[FlowListItem]:
     latest = (
         select(FlowVersion.flow_id, func.max(FlowVersion.number).label("number"))
         .group_by(FlowVersion.flow_id)
         .subquery()
     )
     rows = await session.execute(
-        select(Flow, latest.c.number)
+        select(Flow, FlowVersion.number, FlowVersion.spec)
         .join(latest, latest.c.flow_id == Flow.id)
+        .join(
+            FlowVersion,
+            (FlowVersion.flow_id == Flow.id) & (FlowVersion.number == latest.c.number),
+        )
         .where(Flow.archived.is_(False))
         .order_by(Flow.updated_at.desc())
     )
+    last_runs = await session.execute(
+        select(FlowVersion.flow_id, Run.status, Run.created_at)
+        .join(FlowVersion, Run.flow_version_id == FlowVersion.id)
+        .distinct(FlowVersion.flow_id)
+        .order_by(FlowVersion.flow_id, Run.created_at.desc())
+    )
+    last = {
+        flow_id: LastRun(status=status, created_at=created_at)
+        for flow_id, status, created_at in last_runs.all()
+    }
     return [
-        FlowSummary(
+        FlowListItem(
             id=flow.id,
             name=flow.name,
             version=number,
             created_at=flow.created_at,
             updated_at=flow.updated_at,
+            block_types=[b["type"] for b in spec["blocks"]],
+            last_run=last.get(flow.id),
         )
-        for flow, number in rows.all()
+        for flow, number, spec in rows.all()
     ]
 
 
