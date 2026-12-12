@@ -6,7 +6,7 @@ cd "$(dirname "$0")"
 
 OLLAMA_URL="${OLLAMA_URL:-http://localhost:11434}"
 CONSOLE_URL="http://localhost:3800"
-API_HEALTH="http://localhost:3801/api/health"
+API_HEALTH="${CATALYFLOW_HEALTH_URL:-http://localhost:3801/api/health}"
 REQUIRED_MODELS=(breeze2:8b qwen3:4b-instruct bge-m3)
 
 bold() { printf '\033[1m%s\033[0m\n' "$*"; }
@@ -19,46 +19,46 @@ check_docker() {
 }
 
 check_ollama() {
-  if ! curl -fsS --max-time 3 "$OLLAMA_URL/api/version" >/dev/null 2>&1; then
-    fail "無法連線到 Ollama（$OLLAMA_URL）。請先安裝並啟動 Ollama：https://ollama.com/download，再執行 ./catalyflow up。"
+  if ! curl -fsS --max-time 3 "${OLLAMA_URL}/api/version" >/dev/null 2>&1; then
+    fail "無法連線到 Ollama（${OLLAMA_URL}）。請先安裝並啟動 Ollama：https://ollama.com/download，再執行 ./catalyflow up。"
   fi
 }
 
+# 已下載的模型，一行一個；Ollama 還沒有任何模型時輸出空白（不是錯誤）
 installed_models() {
-  curl -fsS --max-time 5 "$OLLAMA_URL/api/tags" | grep -o '"name":"[^"]*"' | cut -d'"' -f4
+  local tags
+  tags="$(curl -fsS --max-time 5 "${OLLAMA_URL}/api/tags")" || fail "無法向 Ollama（${OLLAMA_URL}）取得模型清單，請確認 Ollama 正在執行。"
+  grep -o '"name": *"[^"]*"' <<<"${tags}" | sed 's/.*"\([^"]*\)"$/\1/' || true
 }
 
 has_model() {
   local want="$1" list="$2"
-  [[ "$want" == *:* ]] || want="$want:latest"
-  grep -qx -- "$want" <<<"$list"
+  [[ "${want}" == *:* ]] || want="${want}:latest"
+  grep -qx -- "${want}" <<<"${list}"
 }
 
+# 透過同一個 Ollama 位址下載，不依賴本機是否裝了 ollama 指令
 pull_model() {
   local model="$1"
-  if command -v ollama >/dev/null 2>&1; then
-    ollama pull "$model"
-  else
-    curl -fsS "$OLLAMA_URL/api/pull" -d "{\"name\":\"$model\",\"stream\":false}" >/dev/null
-  fi
+  curl -fsS "${OLLAMA_URL}/api/pull" -d "{\"name\":\"${model}\",\"stream\":false}" >/dev/null
 }
 
 ensure_models() {
   local list
   list="$(installed_models)"
   for model in "${REQUIRED_MODELS[@]}"; do
-    if has_model "$model" "$list"; then
-      step "模型 $model 已下載"
+    if has_model "${model}" "${list}"; then
+      step "模型 ${model} 已下載"
     else
-      step "下載模型 $model（第一次需要幾分鐘）"
-      pull_model "$model" || fail "下載模型 $model 失敗。請確認網路連線，或手動執行 ollama pull $model。"
+      step "下載模型 ${model}（第一次需要幾分鐘）"
+      pull_model "${model}" || fail "下載模型 ${model} 失敗。請確認網路連線，或手動執行 ollama pull ${model}。"
     fi
   done
 }
 
 wait_for_api() {
   local waited=0
-  until curl -fsS --max-time 2 "$API_HEALTH" >/dev/null 2>&1; do
+  until curl -fsS --max-time 2 "${API_HEALTH}" >/dev/null 2>&1; do
     if (( waited >= 120 )); then
       fail "服務在 120 秒內沒有就緒。請執行 ./catalyflow logs api 查看原因。"
     fi
@@ -68,11 +68,11 @@ wait_for_api() {
 }
 
 cmd_up() {
-  local started=$SECONDS
+  local started=${SECONDS}
   bold "啟動 CatalyFlow"
   step "檢查 Docker"
   check_docker
-  step "檢查 Ollama（$OLLAMA_URL）"
+  step "檢查 Ollama（${OLLAMA_URL}）"
   check_ollama
   ensure_models
   mkdir -p data
@@ -80,7 +80,7 @@ cmd_up() {
   docker compose up -d --build
   step "等待服務就緒"
   wait_for_api
-  bold "CatalyFlow 已啟動：$CONSOLE_URL（耗時 $((SECONDS - started)) 秒）"
+  bold "CatalyFlow 已啟動：${CONSOLE_URL}（耗時 $((SECONDS - started)) 秒）"
 }
 
 cmd_down() {
@@ -92,17 +92,17 @@ cmd_down() {
 cmd_status() {
   check_docker
   docker compose ps
-  if curl -fsS --max-time 3 "$OLLAMA_URL/api/version" >/dev/null 2>&1; then
+  if curl -fsS --max-time 3 "${OLLAMA_URL}/api/version" >/dev/null 2>&1; then
     local list missing=()
     list="$(installed_models)"
-    for model in "${REQUIRED_MODELS[@]}"; do has_model "$model" "$list" || missing+=("$model"); done
+    for model in "${REQUIRED_MODELS[@]}"; do has_model "${model}" "${list}" || missing+=("${model}"); done
     if (( ${#missing[@]} )); then
-      echo "Ollama：已連線（$OLLAMA_URL），缺少模型：${missing[*]}"
+      echo "Ollama：已連線（${OLLAMA_URL}），缺少模型：${missing[*]}"
     else
-      echo "Ollama：已連線（$OLLAMA_URL），需要的模型都已下載"
+      echo "Ollama：已連線（${OLLAMA_URL}），需要的模型都已下載"
     fi
   else
-    echo "Ollama：無法連線（$OLLAMA_URL）"
+    echo "Ollama：無法連線（${OLLAMA_URL}）"
   fi
 }
 
