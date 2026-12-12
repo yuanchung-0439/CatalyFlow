@@ -1,0 +1,159 @@
+import {
+  Background,
+  BackgroundVariant,
+  type Connection,
+  Controls,
+  type Edge,
+  type OnEdgesChange,
+  type OnNodesChange,
+  ReactFlow,
+  ViewportPortal,
+  useReactFlow,
+} from "@xyflow/react";
+import "@xyflow/react/dist/style.css";
+import { type DragEvent, useMemo } from "react";
+import type { BlockType, PortType } from "../api/types";
+import { BlockNode } from "./BlockNode";
+import { type BlockNode as BlockNodeType, edgeId } from "./convert";
+import { DRAG_TYPE } from "./Palette";
+import { canConnect, outputPortType } from "./ports";
+
+const nodeTypes = { block: BlockNode };
+const EDGE_COLORS: Record<PortType, string> = { text: "#2F6BDE", document: "#B26A2E", data: "#14866D" };
+const NODE_WIDTH = 180;
+
+interface Props {
+  nodes: BlockNodeType[];
+  edges: Edge[];
+  readOnly?: boolean;
+  onNodesChange?: OnNodesChange<BlockNodeType>;
+  onEdgesChange?: OnEdgesChange;
+  onConnectEdge?: (edge: Edge) => void;
+  onReject?: (reason: string) => void;
+  onSelect?: (id: string | null) => void;
+  onDropBlock?: (type: BlockType, position: { x: number; y: number }) => void;
+}
+
+/** 文件解析之後會切段：在畫布上畫一條虛線提醒。 */
+function SegmentCuts({ nodes }: { nodes: BlockNodeType[] }) {
+  const cuts = nodes.filter((n) => n.data.blockType === "doc_parse");
+  return (
+    <ViewportPortal>
+      {cuts.map((node, i) => {
+        const x = node.position.x + (node.measured?.width ?? NODE_WIDTH) + 30;
+        return (
+          <div key={node.id}>
+            <div className="cut-line" style={{ transform: `translate(${x}px, 0)` }} />
+            <div className="cut-label" style={{ transform: `translate(${x + 8}px, ${node.position.y - 34}px)` }}>
+              第 {i + 2} 段：文件解析後切段
+            </div>
+          </div>
+        );
+      })}
+    </ViewportPortal>
+  );
+}
+
+export function Canvas({
+  nodes,
+  edges,
+  readOnly = false,
+  onNodesChange,
+  onEdgesChange,
+  onConnectEdge,
+  onReject,
+  onSelect,
+  onDropBlock,
+}: Props) {
+  const flow = useReactFlow();
+  const byId = useMemo(() => new Map(nodes.map((n) => [n.id, n])), [nodes]);
+
+  const styledEdges = useMemo(
+    () =>
+      edges.map((edge) => {
+        const source = byId.get(edge.source);
+        const type = source
+          ? outputPortType(source.data.blockType, edge.sourceHandle ?? "out", source.data.settings) ?? "text"
+          : "text";
+        const ran = source?.data.step?.status === "done";
+        return {
+          ...edge,
+          style: {
+            stroke: EDGE_COLORS[type],
+            strokeDasharray: type === "data" ? "5 4" : undefined,
+            opacity: source?.data.step && !ran ? 0.55 : 1,
+          },
+        };
+      }),
+    [edges, byId],
+  );
+
+  function connect(connection: Connection) {
+    const source = byId.get(connection.source);
+    const target = byId.get(connection.target);
+    if (!source || !target) return;
+    if (source.id === target.id) return onReject?.("積木不能接到自己。");
+    const result = canConnect(
+      source.data.blockType,
+      connection.sourceHandle ?? "out",
+      target.data.blockType,
+      connection.targetHandle ?? "in",
+      source.data.settings,
+    );
+    if (!result.ok) return onReject?.(result.reason);
+    const link = {
+      source: connection.source,
+      source_port: connection.sourceHandle ?? "out",
+      target: connection.target,
+      target_port: connection.targetHandle ?? "in",
+    };
+    if (edges.some((e) => e.id === edgeId(link))) return;
+    onConnectEdge?.({
+      id: edgeId(link),
+      source: link.source,
+      sourceHandle: link.source_port,
+      target: link.target,
+      targetHandle: link.target_port,
+    });
+  }
+
+  function drop(event: DragEvent) {
+    const type = event.dataTransfer.getData(DRAG_TYPE) as BlockType;
+    if (!type || !onDropBlock) return;
+    event.preventDefault();
+    onDropBlock(type, flow.screenToFlowPosition({ x: event.clientX - 90, y: event.clientY - 40 }));
+  }
+
+  return (
+    <div className="canvas-wrap" onDragOver={(e) => e.preventDefault()} onDrop={drop}>
+      <ReactFlow<BlockNodeType>
+        nodes={nodes}
+        edges={styledEdges}
+        nodeTypes={nodeTypes}
+        onNodesChange={onNodesChange}
+        onEdgesChange={onEdgesChange}
+        onConnect={connect}
+        onSelectionChange={({ nodes: selected }) => onSelect?.(selected[0]?.id ?? null)}
+        nodesDraggable={!readOnly}
+        nodesConnectable={!readOnly}
+        elementsSelectable
+        deleteKeyCode={readOnly ? null : ["Backspace", "Delete"]}
+        fitView
+        fitViewOptions={{ padding: 0.25, maxZoom: 1 }}
+        minZoom={0.3}
+        maxZoom={1.5}
+        proOptions={{ hideAttribution: true }}
+      >
+        <Background variant={BackgroundVariant.Lines} gap={24} color="rgba(47,107,222,0.07)" />
+        <Background id="major" variant={BackgroundVariant.Lines} gap={120} color="rgba(47,107,222,0.13)" />
+        <SegmentCuts nodes={nodes} />
+        <Controls showInteractive={false} position="bottom-right" />
+      </ReactFlow>
+      <div className="legend" aria-label="連接埠型別">
+        <span><i className="dot" style={{ background: "var(--port-doc)" }} />文件</span>
+        <span><i className="dot" style={{ background: "var(--port-text)" }} />文字</span>
+        <span><i className="dot" style={{ background: "var(--port-tool)" }} />工具</span>
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,29 @@
+import type { BlockType, PortType } from "../api/types";
+import { BLOCKS } from "./blockTypes";
+
+export type ConnectResult = { ok: true } | { ok: false; reason: string };
+
+/** 與後端 output_port_type 一致：輸入積木設為檔案時，輸出的是文件。 */
+export function outputPortType(type: BlockType, port: string, settings: Record<string, unknown>): PortType | undefined {
+  if (type === "input" && port === "out") return settings.kind === "file" ? "document" : "text";
+  return BLOCKS[type].outputs[port];
+}
+
+export function canConnect(
+  sourceType: BlockType,
+  sourcePort: string,
+  targetType: BlockType,
+  targetPort: string,
+  sourceSettings: Record<string, unknown>,
+): ConnectResult {
+  const from = outputPortType(sourceType, sourcePort, sourceSettings);
+  const to = BLOCKS[targetType].inputs[targetPort];
+  const target = BLOCKS[targetType].label;
+  if (!from || !to) return { ok: false, reason: "這個連接埠不存在。" };
+  if (from === to) return { ok: true };
+  if (from === "document") return { ok: false, reason: `文件需要先經過『文件解析』才能交給 ${target}` };
+  if (from === "data") return { ok: false, reason: "「工具」只能接到 Agent 的工具口。" };
+  if (to === "data") return { ok: false, reason: "Agent 的工具口只能接「工具」積木。" };
+  if (to === "document") return { ok: false, reason: "文件解析需要檔案：請把「輸入」積木的類型設為檔案。" };
+  return { ok: false, reason: `型別不符，無法接到「${target}」。` };
+}

@@ -1,5 +1,6 @@
 import { Route, Routes } from "react-router-dom";
 import { Layout } from "./components/Layout";
+import { EditorPage } from "./pages/EditorPage";
 import { FlowsPage } from "./pages/FlowsPage";
 import { HomePage } from "./pages/HomePage";
 
@@ -18,6 +19,7 @@ export function App() {
       <Route element={<Layout />}>
         <Route index element={<HomePage />} />
         <Route path="flows" element={<FlowsPage />} />
+        <Route path="flows/:id" element={<EditorPage />} />
         <Route path="*" element={<NotFound />} />
       </Route>
     </Routes>
