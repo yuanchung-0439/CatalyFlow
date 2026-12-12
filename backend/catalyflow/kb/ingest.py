@@ -166,7 +166,7 @@ async def ingest_document(kb_id: uuid.UUID, doc_id: uuid.UUID, path: Path | str)
         await _finish_thread_call(_delete_document_vectors, store, doc_id)
     except asyncio.CancelledError:
         try:
-            await fail_document("索引超過時間限制或被中止，請重新索引這份文件。")
+            await fail_document("索引超過時間限制或被中止，請移除這份文件後重新上傳。")
         except Exception:
             logger.exception("無法儲存文件 %s 中止後的狀態", doc_id)
         raise

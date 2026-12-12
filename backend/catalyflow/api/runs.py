@@ -1,5 +1,6 @@
 import asyncio
 import json
+import logging
 import uuid
 from collections.abc import AsyncIterator
 from datetime import datetime
@@ -25,6 +26,7 @@ from catalyflow.runner.pipeline import channel, redis_client
 router = APIRouter(tags=["runs"])
 Session = Annotated[AsyncSession, Depends(get_session)]
 Queue = Annotated[JobQueue, Depends(get_queue)]
+logger = logging.getLogger(__name__)
 
 SUPPORTED_EXTENSIONS = (".pdf", ".docx", ".pptx", ".xlsx", ".md", ".txt", ".png", ".jpg", ".jpeg")
 SUPPORTED_TEXT = "、".join(SUPPORTED_EXTENSIONS)
@@ -171,8 +173,15 @@ async def create_runs(
         batch_id = None
 
     await session.commit()
-    for run in runs:
-        await queue.enqueue("execute_run", str(run.id))
+    for index, run in enumerate(runs):
+        try:
+            await queue.enqueue("execute_run", str(run.id))
+        except Exception as exc:
+            logger.exception("無法將執行 %s 排入佇列", run.id)
+            error = "無法排入執行佇列，請確認 Redis 正在執行後重新執行。"
+            await persist.fail_queued_runs(session, [r.id for r in runs[index:]], error)
+            await session.commit()
+            raise HTTPException(503, error) from exc
     return {"batch_id": batch_id, "run_ids": [str(r.id) for r in runs]}
 
 

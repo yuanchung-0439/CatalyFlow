@@ -92,6 +92,41 @@ async def test_jpg_knowledge_upload_is_saved_as_jpeg(client, queue, db):
     assert path.read_bytes() == data
 
 
+@pytest.mark.parametrize("queued_count", [0, 1])
+async def test_uploaded_documents_fail_when_enqueue_stops(client, queue, monkeypatch, queued_count):
+    kb = await client.post("/api/knowledge-bases", json={"name": "合約"})
+    assert kb.status_code == 201
+    kb_id = kb.json()["id"]
+    enqueue = queue.enqueue
+    attempted = []
+
+    async def enqueue_until_failure(name, kb_id, doc_id, path):
+        attempted.append(doc_id)
+        if len(queue.jobs) == queued_count:
+            raise ConnectionError("Redis unavailable")
+        await enqueue(name, kb_id, doc_id, path)
+
+    monkeypatch.setattr(queue, "enqueue", enqueue_until_failure)
+    names = ["one.txt", "two.txt", "three.txt"] if queued_count else ["one.txt"]
+    files = [("files", (name, b"document")) for name in names]
+    error = "無法排入處理佇列，請確認 Redis 正在執行後移除並重新上傳。"
+
+    response = await client.post(f"/api/knowledge-bases/{kb_id}/documents", files=files)
+    assert response.status_code == 503
+    assert response.json() == {"detail": error}
+    assert len(attempted) == queued_count + 1
+    listed = (await client.get("/api/knowledge-bases")).json()
+    by_name = {doc["filename"]: doc for doc in listed[0]["documents"]}
+    assert set(by_name) == set(names)
+    for name in names[:queued_count]:
+        assert by_name[name]["status"] == "queued" and by_name[name]["error"] is None
+    for name in names[queued_count:]:
+        doc = by_name[name]
+        assert doc["status"] == "failed" and doc["error"] == error
+        response = await client.delete(f"/api/knowledge-bases/{kb_id}/documents/{doc['id']}")
+        assert response.status_code == 204
+
+
 @pytest.mark.parametrize("status", ["queued", "processing"])
 async def test_delete_rejects_document_being_indexed(client, queue, db, status):
     kb_id, doc_id, path = await upload_document(client, queue)
@@ -178,7 +213,7 @@ async def test_cancelled_ingest_is_marked_failed_and_reraises(client, queue, db,
     async with db() as session:
         doc = await session.get(KbDocument, doc_id)
         assert doc.status == "failed"
-        assert "時間限制" in doc.error and "中止" in doc.error
+        assert doc.error == "索引超過時間限制或被中止，請移除這份文件後重新上傳。"
 
 
 async def test_cancellation_during_vector_write_leaves_no_vectors(

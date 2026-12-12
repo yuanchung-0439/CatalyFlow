@@ -2,7 +2,7 @@
 
 import uuid
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from catalyflow.db.models import Run, RunOutput, RunStep, utcnow
@@ -60,6 +60,14 @@ async def record_run_result(
     for block_id, content in outputs.items():
         await session.merge(RunOutput(run_id=run_id, block_id=block_id, content=content))
     await session.flush()
+
+
+async def fail_queued_runs(session: AsyncSession, run_ids: list[uuid.UUID], error: str) -> None:
+    await session.execute(
+        update(Run)
+        .where(Run.id.in_(run_ids), Run.status == "queued")
+        .values(status="failed", error=error, finished_at=utcnow())
+    )
 
 
 async def mark_run(

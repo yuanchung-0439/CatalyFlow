@@ -64,6 +64,51 @@ async def test_jpg_run_upload_is_saved_as_jpeg(client, db):
     assert path.read_bytes() == data
 
 
+@pytest.mark.parametrize("queued_count", [0, 1])
+async def test_file_runs_fail_when_enqueue_stops(client, queue, monkeypatch, queued_count):
+    flow_id = await create_flow(client, doc_spec())
+    enqueue = queue.enqueue
+    attempted = []
+
+    async def enqueue_until_failure(name, run_id):
+        attempted.append(run_id)
+        if len(queue.jobs) == queued_count:
+            raise ConnectionError("Redis unavailable")
+        await enqueue(name, run_id)
+
+    monkeypatch.setattr(queue, "enqueue", enqueue_until_failure)
+    names = ["one.txt", "two.txt", "three.txt"] if queued_count else ["one.txt"]
+    files = [("files", (name, b"document")) for name in names]
+    error = "無法排入執行佇列，請確認 Redis 正在執行後重新執行。"
+
+    response = await client.post(f"/api/flows/{flow_id}/runs", files=files)
+    assert response.status_code == 503
+    assert response.json() == {"detail": error}
+    assert len(attempted) == queued_count + 1
+    listed = (await client.get("/api/runs", params={"flow_id": flow_id})).json()
+    by_name = {run["input_name"]: run for run in listed}
+    assert set(by_name) == set(names)
+    for name in names[:queued_count]:
+        assert by_name[name]["status"] == "queued" and by_name[name]["error"] is None
+    for name in names[queued_count:]:
+        assert by_name[name]["status"] == "failed" and by_name[name]["error"] == error
+        assert by_name[name]["finished_at"] is not None
+
+
+async def test_text_run_fails_when_enqueue_stops(client, queue, monkeypatch):
+    flow_id = await create_flow(client, text_spec())
+
+    async def broken_enqueue(name, run_id):
+        raise ConnectionError("Redis unavailable")
+
+    monkeypatch.setattr(queue, "enqueue", broken_enqueue)
+    response = await client.post(f"/api/flows/{flow_id}/runs", json={"text": "你好"})
+    assert response.status_code == 503
+    [run] = (await client.get("/api/runs", params={"flow_id": flow_id})).json()
+    assert run["status"] == "failed"
+    assert run["error"] == "無法排入執行佇列，請確認 Redis 正在執行後重新執行。"
+
+
 async def test_batch_with_broken_pdf_fails_only_that_run(client, queue):
     flow_id = await create_flow(client, {
         **doc_spec(),

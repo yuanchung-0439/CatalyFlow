@@ -8,7 +8,7 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.datastructures import UploadFile
 
@@ -108,11 +108,23 @@ async def upload_documents(
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(data)
         session.add(doc)
-        jobs.append((str(doc.id), str(target)))
+        jobs.append((doc.id, str(target)))
     await session.commit()
-    for doc_id, path in jobs:
-        await queue.enqueue("ingest_document", str(kb_id), doc_id, path)
-    return {"document_ids": [doc_id for doc_id, _ in jobs]}
+    for index, (doc_id, path) in enumerate(jobs):
+        try:
+            await queue.enqueue("ingest_document", str(kb_id), str(doc_id), path)
+        except Exception as exc:
+            logger.exception("無法將文件 %s 排入處理佇列", doc_id)
+            error = "無法排入處理佇列，請確認 Redis 正在執行後移除並重新上傳。"
+            pending_ids = [pending_id for pending_id, _ in jobs[index:]]
+            await session.execute(
+                update(KbDocument)
+                .where(KbDocument.id.in_(pending_ids), KbDocument.status == "queued")
+                .values(status="failed", error=error)
+            )
+            await session.commit()
+            raise HTTPException(503, error) from exc
+    return {"document_ids": [str(doc_id) for doc_id, _ in jobs]}
 
 
 @router.delete("/{kb_id}/documents/{doc_id}", status_code=204)
