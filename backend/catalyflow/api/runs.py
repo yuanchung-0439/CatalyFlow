@@ -1,0 +1,286 @@
+import asyncio
+import json
+import uuid
+from collections.abc import AsyncIterator
+from datetime import datetime
+from pathlib import Path
+from typing import Annotated, Any
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.datastructures import UploadFile
+
+from catalyflow.api.flows import require_flow, require_version
+from catalyflow.config import get_settings
+from catalyflow.db.models import Batch, Flow, FlowVersion, Run, RunOutput, RunStep
+from catalyflow.db.session import get_session, session_factory
+from catalyflow.flowspec.model import BlockType, FlowSpec
+from catalyflow.queue import JobQueue, get_queue
+from catalyflow.runner.pipeline import channel, redis_client
+
+router = APIRouter(tags=["runs"])
+Session = Annotated[AsyncSession, Depends(get_session)]
+Queue = Annotated[JobQueue, Depends(get_queue)]
+
+SUPPORTED_EXTENSIONS = (".pdf", ".docx", ".pptx", ".xlsx", ".md", ".txt", ".png", ".jpg", ".jpeg")
+SUPPORTED_TEXT = "、".join(SUPPORTED_EXTENSIONS)
+
+
+class StepOut(BaseModel):
+    block_id: str
+    status: str
+    output_preview: str | None
+    error: str | None
+    elapsed_ms: int | None
+
+
+class OutputOut(BaseModel):
+    block_id: str
+    content: str
+
+
+class RunSummary(BaseModel):
+    id: uuid.UUID
+    flow_id: uuid.UUID
+    flow_name: str
+    version: int
+    batch_id: uuid.UUID | None
+    trigger: str
+    status: str
+    input_kind: str
+    input_name: str
+    error: str | None
+    created_at: datetime
+    started_at: datetime | None
+    finished_at: datetime | None
+
+
+class RunDetail(RunSummary):
+    spec: dict[str, Any]
+    steps: list[StepOut]
+    outputs: list[OutputOut]
+
+
+def input_name(run: Run) -> str:
+    if run.input_kind == "file":
+        return Path(run.input_ref).name
+    text = run.input_ref.strip().replace("\n", " ")
+    return text if len(text) <= 60 else f"{text[:60]}…"
+
+
+def summary(run: Run, flow: Flow, version: FlowVersion) -> RunSummary:
+    return RunSummary(
+        id=run.id,
+        flow_id=flow.id,
+        flow_name=flow.name,
+        version=version.number,
+        batch_id=run.batch_id,
+        trigger=run.trigger,
+        status=run.status,
+        input_kind=run.input_kind,
+        input_name=input_name(run),
+        error=run.error,
+        created_at=run.created_at,
+        started_at=run.started_at,
+        finished_at=run.finished_at,
+    )
+
+
+def start_kind(spec: FlowSpec) -> str:
+    start = next(b for b in spec.blocks if b.type == BlockType.INPUT)
+    return str(start.settings.get("kind", "text"))
+
+
+def check_upload(upload: UploadFile, size: int) -> None:
+    name = upload.filename or "未命名檔案"
+    limit = get_settings().max_upload_mb
+    if not name.lower().endswith(SUPPORTED_EXTENSIONS):
+        raise HTTPException(400, f"不支援「{name}」這種檔案。支援的格式：{SUPPORTED_TEXT}。")
+    if size == 0:
+        raise HTTPException(400, f"「{name}」是空檔案（0 位元組）。支援的格式：{SUPPORTED_TEXT}。")
+    if size > limit * 1024 * 1024:
+        raise HTTPException(
+            400, f"「{name}」超過單檔上限 {limit} MB。支援的格式：{SUPPORTED_TEXT}。"
+        )
+
+
+@router.post("/flows/{flow_id}/runs", status_code=201)
+async def create_runs(
+    flow_id: uuid.UUID, request: Request, session: Session, queue: Queue
+) -> dict[str, Any]:
+    await require_flow(session, flow_id)
+    version = await require_version(session, flow_id, None)
+    kind = start_kind(FlowSpec.model_validate(version.spec))
+    content_type = request.headers.get("content-type", "")
+
+    if content_type.startswith("multipart/form-data"):
+        form = await request.form()
+        uploads = [f for f in form.getlist("files") if isinstance(f, UploadFile)]
+        if kind != "file":
+            raise HTTPException(400, "這個流程的輸入是文字，請改為輸入文字內容，而不是上傳檔案。")
+        if not uploads:
+            raise HTTPException(400, f"請至少上傳一個檔案。支援的格式：{SUPPORTED_TEXT}。")
+        contents = []
+        for upload in uploads:
+            data = await upload.read()
+            check_upload(upload, len(data))
+            contents.append((Path(upload.filename or "upload").name, data))
+        batch = None
+        if len(contents) > 1:
+            batch = Batch(flow_version_id=version.id, total=len(contents))
+            session.add(batch)
+            await session.flush()
+        runs = []
+        for filename, data in contents:
+            run = Run(
+                flow_version_id=version.id,
+                batch_id=batch.id if batch else None,
+                input_kind="file",
+                input_ref="",
+            )
+            session.add(run)
+            await session.flush()
+            target = get_settings().data_dir.resolve() / "uploads" / str(run.id) / filename
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(data)
+            run.input_ref = str(target)
+            runs.append(run)
+        batch_id = str(batch.id) if batch else None
+    else:
+        try:
+            body = await request.json()
+        except ValueError:
+            body = None
+        text = body.get("text") if isinstance(body, dict) else None
+        if kind == "file":
+            raise HTTPException(
+                400, f"這個流程的輸入是檔案，請上傳檔案。支援的格式：{SUPPORTED_TEXT}。"
+            )
+        if not isinstance(text, str) or not text.strip():
+            raise HTTPException(400, "請輸入要處理的文字內容。")
+        run = Run(flow_version_id=version.id, input_kind="text", input_ref=text)
+        session.add(run)
+        runs = [run]
+        batch_id = None
+
+    await session.commit()
+    for run in runs:
+        await queue.enqueue("execute_run", str(run.id))
+    return {"batch_id": batch_id, "run_ids": [str(r.id) for r in runs]}
+
+
+def run_query() -> Any:
+    return (
+        select(Run, Flow, FlowVersion)
+        .join(FlowVersion, FlowVersion.id == Run.flow_version_id)
+        .join(Flow, Flow.id == FlowVersion.flow_id)
+    )
+
+
+@router.get("/runs")
+async def list_runs(
+    session: Session,
+    flow_id: uuid.UUID | None = None,
+    status: str | None = None,
+    limit: int = 50,
+) -> list[RunSummary]:
+    query = run_query().order_by(Run.created_at.desc()).limit(min(max(limit, 1), 500))
+    if flow_id is not None:
+        query = query.where(Flow.id == flow_id)
+    if status:
+        query = query.where(Run.status == status)
+    rows = await session.execute(query)
+    return [summary(run, flow, version) for run, flow, version in rows.all()]
+
+
+async def load_detail(session: AsyncSession, run_id: uuid.UUID) -> RunDetail:
+    row = (await session.execute(run_query().where(Run.id == run_id))).first()
+    if row is None:
+        raise HTTPException(404, "找不到這筆執行紀錄。請回到執行紀錄列表重新選擇。")
+    run, flow, version = row
+    steps = await session.scalars(select(RunStep).where(RunStep.run_id == run_id))
+    outputs = await session.scalars(select(RunOutput).where(RunOutput.run_id == run_id))
+    return RunDetail(
+        **summary(run, flow, version).model_dump(),
+        spec=version.spec,
+        steps=[StepOut.model_validate(s, from_attributes=True) for s in steps],
+        outputs=[OutputOut.model_validate(o, from_attributes=True) for o in outputs],
+    )
+
+
+@router.get("/runs/{run_id}")
+async def get_run(run_id: uuid.UUID, session: Session) -> RunDetail:
+    return await load_detail(session, run_id)
+
+
+@router.get("/batches/{batch_id}")
+async def get_batch(batch_id: uuid.UUID, session: Session) -> dict[str, Any]:
+    batch = await session.get(Batch, batch_id)
+    if batch is None:
+        raise HTTPException(404, "找不到這個批次。")
+    rows = await session.execute(
+        run_query().where(Run.batch_id == batch_id).order_by(Run.created_at)
+    )
+    runs = [summary(run, flow, version) for run, flow, version in rows.all()]
+    counts = await session.execute(
+        select(Run.status, func.count()).where(Run.batch_id == batch_id).group_by(Run.status)
+    )
+    stats = {"total": batch.total, "queued": 0, "running": 0, "done": 0, "failed": 0}
+    stats.update({status: count for status, count in counts.all()})
+    return {
+        "id": str(batch.id),
+        "created_at": batch.created_at,
+        "stats": stats,
+        "runs": [r.model_dump(mode="json") for r in runs],
+    }
+
+
+def sse(message: dict[str, Any]) -> str:
+    return f"data: {json.dumps(message, ensure_ascii=False, default=str)}\n\n"
+
+
+@router.get("/runs/{run_id}/events")
+async def run_events(run_id: uuid.UUID) -> StreamingResponse:
+    async with session_factory()() as session:
+        await load_detail(session, run_id)
+
+    async def stream() -> AsyncIterator[str]:
+        pubsub = redis_client().pubsub()
+        await pubsub.subscribe(channel(run_id))
+        try:
+            async with session_factory()() as session:
+                detail = await load_detail(session, run_id)
+            yield sse(
+                {
+                    "type": "snapshot",
+                    "status": detail.status,
+                    "error": detail.error,
+                    "steps": [s.model_dump() for s in detail.steps],
+                }
+            )
+            if detail.status in {"done", "failed"}:
+                yield sse({"type": "run_end", "status": detail.status, "error": detail.error})
+                return
+            while True:
+                message = await pubsub.get_message(ignore_subscribe_messages=True, timeout=15)
+                if message is None:
+                    yield ": keep-alive\n\n"
+                    continue
+                payload = json.loads(message["data"])
+                yield sse(payload)
+                if payload.get("type") == "run_end":
+                    return
+        except asyncio.CancelledError:
+            raise
+        finally:
+            await pubsub.unsubscribe(channel(run_id))
+            await pubsub.aclose()
+
+    return StreamingResponse(
+        stream(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )

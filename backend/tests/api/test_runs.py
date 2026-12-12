@@ -1,0 +1,126 @@
+import asyncio
+import json
+import uuid
+
+from catalyflow.runner.pipeline import execute_run, redis_publish
+from tests.pdf import tiny_pdf
+from tests.specs import doc_spec, echo_spec, text_spec
+
+
+async def create_flow(client, spec):
+    response = await client.post("/api/flows", json={"name": "f", "spec": spec})
+    return response.json()["id"]
+
+
+async def test_text_run_is_queued(client, queue):
+    flow_id = await create_flow(client, text_spec())
+    response = await client.post(f"/api/flows/{flow_id}/runs", json={"text": "你好"})
+    assert response.status_code == 201
+    body = response.json()
+    assert body["batch_id"] is None and len(body["run_ids"]) == 1
+    assert queue.jobs == [("execute_run", body["run_ids"][0])]
+    run = (await client.get(f"/api/runs/{body['run_ids'][0]}")).json()
+    assert run["status"] == "queued" and run["input_kind"] == "text"
+    assert run["flow_id"] == flow_id and run["version"] == 1
+
+
+async def test_text_flow_rejects_files(client, queue):
+    flow_id = await create_flow(client, text_spec())
+    files = {"files": ("a.pdf", tiny_pdf("x"), "application/pdf")}
+    response = await client.post(f"/api/flows/{flow_id}/runs", files=files)
+    assert response.status_code == 400
+    assert "文字" in response.json()["detail"]
+
+
+async def test_unsupported_and_empty_files_are_rejected(client, queue):
+    flow_id = await create_flow(client, doc_spec())
+    for name, content in (("virus.exe", b"MZ..."), ("empty.pdf", b"")):
+        files = {"files": (name, content, "application/octet-stream")}
+        response = await client.post(f"/api/flows/{flow_id}/runs", files=files)
+        assert response.status_code == 400
+        assert "支援的格式" in response.json()["detail"]
+        assert name in response.json()["detail"]
+    assert queue.jobs == []
+
+
+async def test_batch_with_broken_pdf_fails_only_that_run(client, queue):
+    flow_id = await create_flow(client, {
+        **doc_spec(),
+        "blocks": [b for b in doc_spec()["blocks"] if b["id"] != "ag"],
+        "links": [
+            {"source": "in", "source_port": "out", "target": "dp", "target_port": "in"},
+            {"source": "dp", "source_port": "out", "target": "out", "target_port": "in"},
+        ],
+    })
+    files = [
+        ("files", ("one.pdf", tiny_pdf("First document about contracts"), "application/pdf")),
+        ("files", ("broken.pdf", b"%PDF-1.4\nthis file is broken", "application/pdf")),
+        ("files", ("two.pdf", tiny_pdf("Second document about invoices"), "application/pdf")),
+    ]
+    response = await client.post(f"/api/flows/{flow_id}/runs", files=files)
+    assert response.status_code == 201, response.text
+    body = response.json()
+    assert body["batch_id"] and len(body["run_ids"]) == 3
+    for run_id in body["run_ids"]:
+        await execute_run(uuid.UUID(run_id))
+    batch = (await client.get(f"/api/batches/{body['batch_id']}")).json()
+    statuses = {r["input_name"]: r["status"] for r in batch["runs"]}
+    assert statuses == {"one.pdf": "done", "broken.pdf": "failed", "two.pdf": "done"}
+    assert batch["stats"]["done"] == 2 and batch["stats"]["failed"] == 1
+    broken = next(r for r in batch["runs"] if r["input_name"] == "broken.pdf")
+    detail = (await client.get(f"/api/runs/{broken['id']}")).json()
+    assert detail["error"] and "Traceback" not in detail["error"]
+    assert any(s["block_id"] == "dp" and s["status"] == "failed" for s in detail["steps"])
+    good = next(r for r in batch["runs"] if r["input_name"] == "one.pdf")
+    detail = (await client.get(f"/api/runs/{good['id']}")).json()
+    assert "contracts" in detail["outputs"][0]["content"]
+
+
+async def test_list_runs_filters_by_flow_and_status(client, queue):
+    a = await create_flow(client, echo_spec())
+    b = await create_flow(client, echo_spec())
+    run_a = (await client.post(f"/api/flows/{a}/runs", json={"text": "1"})).json()["run_ids"][0]
+    await client.post(f"/api/flows/{b}/runs", json={"text": "2"})
+    await execute_run(uuid.UUID(run_a))
+    listed = (await client.get("/api/runs", params={"flow_id": a})).json()
+    assert [r["id"] for r in listed] == [run_a]
+    assert (await client.get("/api/runs", params={"status": "done"})).json()[0]["id"] == run_a
+    assert len((await client.get("/api/runs", params={"status": "queued"})).json()) == 1
+
+
+async def test_events_stream_sends_snapshot_then_run_end(client, queue):
+    flow_id = await create_flow(client, echo_spec())
+    run_id = (await client.post(f"/api/flows/{flow_id}/runs", json={"text": "hi"})).json()[
+        "run_ids"
+    ][0]
+
+    async def publish_later():
+        await asyncio.sleep(0.5)
+        await redis_publish(uuid.UUID(run_id), {"block_id": "in", "status": "running",
+                                                "output_preview": None, "error": None,
+                                                "elapsed_ms": None})
+        await redis_publish(uuid.UUID(run_id), {"type": "run_end", "status": "done",
+                                                "error": None})
+
+    task = asyncio.create_task(publish_later())
+    response = await client.get(f"/api/runs/{run_id}/events")
+    await task
+    assert response.headers["content-type"].startswith("text/event-stream")
+    events = [json.loads(line[6:]) for line in response.text.splitlines()
+              if line.startswith("data: ")]
+    assert events[0]["type"] == "snapshot" and events[0]["status"] == "queued"
+    assert events[1]["block_id"] == "in"
+    assert events[-1] == {"type": "run_end", "status": "done", "error": None}
+
+
+async def test_events_stream_of_finished_run_ends_immediately(client, queue):
+    flow_id = await create_flow(client, echo_spec())
+    run_id = (await client.post(f"/api/flows/{flow_id}/runs", json={"text": "hi"})).json()[
+        "run_ids"
+    ][0]
+    await execute_run(uuid.UUID(run_id))
+    response = await client.get(f"/api/runs/{run_id}/events")
+    events = [json.loads(line[6:]) for line in response.text.splitlines()
+              if line.startswith("data: ")]
+    assert events[0]["type"] == "snapshot" and len(events[0]["steps"]) == 2
+    assert events[-1]["type"] == "run_end" and events[-1]["status"] == "done"
