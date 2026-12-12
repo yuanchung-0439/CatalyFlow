@@ -105,6 +105,37 @@ async def test_system_ollama_returns_status():
     }
 
 
+@pytest.mark.parametrize("payload", [{}, {"version": 123}, None])
+async def test_ollama_status_handles_malformed_version(payload):
+    def malformed(request):
+        if request.url.path == "/api/version":
+            return httpx.Response(200, json=payload) if payload is not None else httpx.Response(200)
+        return ollama_response(request)
+
+    async with api_client(malformed) as client:
+        response = await client.get("/api/system/ollama")
+    assert response.status_code == 200
+    assert response.json()["reachable"] is False
+    assert response.json()["missing"] == REQUIRED_MODELS
+
+
+@pytest.mark.parametrize("payload", [{}, {"models": None}, {"models": [{"name": 123}]}, None])
+async def test_ollama_endpoints_handle_malformed_models(payload):
+    def malformed(request):
+        if request.url.path == "/api/tags":
+            return httpx.Response(200, json=payload) if payload is not None else httpx.Response(200)
+        return ollama_response(request)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(malformed)) as client:
+        with pytest.raises(httpx.HTTPError):
+            await list_models(client)
+    async with api_client(malformed) as client:
+        status = await client.get("/api/system/ollama")
+        models = await client.get("/api/system/models")
+    assert status.status_code == 200 and status.json()["reachable"] is False
+    assert models.status_code == 503 and "無法連線到 Ollama" in models.json()["detail"]
+
+
 async def create_run(client, spec):
     flow = (await client.post("/api/flows", json={"name": "f", "spec": spec})).json()
     response = await client.post(f"/api/flows/{flow['id']}/runs", json={"text": "你好"})
