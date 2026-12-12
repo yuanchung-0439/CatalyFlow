@@ -43,6 +43,10 @@ services:
 
   redis:
     image: redis:7-alpine
+    # 佇列中尚未處理的工作要在重新啟動後保留
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis-data:/data
     ports:
       - "127.0.0.1:63799:6379"
     healthcheck:
@@ -76,3 +80,4 @@ services:
 
 volumes:
   db-data:
+  redis-data:
