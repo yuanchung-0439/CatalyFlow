@@ -115,11 +115,16 @@ def check_upload(upload: UploadFile, size: int) -> str:
 
 @router.post("/flows/{flow_id}/runs", status_code=201)
 async def create_runs(
-    flow_id: uuid.UUID, request: Request, session: Session, queue: Queue
+    flow_id: uuid.UUID,
+    request: Request,
+    session: Session,
+    queue: Queue,
+    version: int | None = None,
 ) -> dict[str, Any]:
+    """version：要執行的版本（編輯器畫面上的版本）；不指定時用最新版。"""
     await require_flow(session, flow_id)
-    version = await require_version(session, flow_id, None)
-    kind = start_kind(FlowSpec.model_validate(version.spec))
+    found = await require_version(session, flow_id, version)
+    kind = start_kind(FlowSpec.model_validate(found.spec))
     content_type = request.headers.get("content-type", "")
 
     if content_type.startswith("multipart/form-data"):
@@ -135,7 +140,7 @@ async def create_runs(
             contents.append((check_upload(upload, len(data)), data))
         batch = None
         if len(contents) > 1:
-            batch = Batch(flow_version_id=version.id, total=len(contents))
+            batch = Batch(flow_version_id=found.id, total=len(contents))
             session.add(batch)
             await session.flush()
         runs = []
@@ -147,7 +152,7 @@ async def create_runs(
             run = persist.create_run(
                 session,
                 run_id=run_id,
-                flow_version_id=version.id,
+                flow_version_id=found.id,
                 batch_id=batch.id if batch else None,
                 input_kind="file",
                 input_ref=str(target),
@@ -167,7 +172,7 @@ async def create_runs(
         if not isinstance(text, str) or not text.strip():
             raise HTTPException(400, "請輸入要處理的文字內容。")
         run = persist.create_run(
-            session, flow_version_id=version.id, input_kind="text", input_ref=text
+            session, flow_version_id=found.id, input_kind="text", input_ref=text
         )
         runs = [run]
         batch_id = None

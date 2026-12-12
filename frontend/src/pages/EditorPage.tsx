@@ -145,7 +145,7 @@ function Editor({ flowId }: { flowId: string }) {
   }
 
   async function startRun(input: { text: string } | { files: File[] }) {
-    const result = await api.startRun(flowId, input);
+    const result = await api.startRun(flowId, input, version);
     const names = "files" in input ? input.files.map((f) => f.name) : [input.text.slice(0, 30)];
     setActiveRun({ runIds: result.run_ids, batchId: result.batch_id, names, index: 0 });
     setDialogOpen(false);

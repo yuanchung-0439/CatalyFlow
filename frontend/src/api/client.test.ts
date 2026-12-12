@@ -68,4 +68,10 @@ describe("api client", () => {
     await api.saveFlow("f", spec, "名", 3);
     expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({ name: "名", spec, base_version: 3 });
   });
+
+  it("startRun 帶上畫面上的版本", async () => {
+    const fetch = mockFetch(201, { batch_id: null, run_ids: ["r1"] });
+    await api.startRun("f", { text: "hi" }, 3);
+    expect(fetch.mock.calls[0][0]).toBe("/api/flows/f/runs?version=3");
+  });
 });

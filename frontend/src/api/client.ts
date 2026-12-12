@@ -82,9 +82,10 @@ export const api = {
   flowStats: (id: string) => request<FlowStats>(`/flows/${id}/stats`),
   exportFlowUrl: (id: string, version?: number) => `/api/flows/${id}/export${query({ version })}`,
 
-  startRun: (id: string, input: { text: string } | { files: File[] }) =>
+  /** version：要執行的版本（編輯器畫面上的版本）；不指定時用最新版。 */
+  startRun: (id: string, input: { text: string } | { files: File[] }, version?: number) =>
     request<StartRunResult>(
-      `/flows/${id}/runs`,
+      `/flows/${id}/runs${query({ version })}`,
       "files" in input
         ? { method: "POST", body: filesForm(input.files) }
         : json("POST", { text: input.text }),

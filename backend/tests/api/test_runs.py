@@ -19,6 +19,18 @@ async def create_flow(client, spec):
     return response.json()["id"]
 
 
+async def test_run_uses_the_version_the_editor_shows(client, queue):
+    flow_id = await create_flow(client, text_spec())
+    saved = await client.put(f"/api/flows/{flow_id}", json={"spec": text_spec("改過的指示")})
+    assert saved.json()["version"] == 2
+    response = await client.post(f"/api/flows/{flow_id}/runs?version=1", json={"text": "你好"})
+    assert response.status_code == 201
+    run = (await client.get(f"/api/runs/{response.json()['run_ids'][0]}")).json()
+    assert run["version"] == 1
+    missing = await client.post(f"/api/flows/{flow_id}/runs?version=9", json={"text": "你好"})
+    assert missing.status_code == 404
+
+
 async def test_text_run_is_queued(client, queue):
     flow_id = await create_flow(client, text_spec())
     response = await client.post(f"/api/flows/{flow_id}/runs", json={"text": "你好"})
