@@ -4,6 +4,7 @@ import { BatchPage } from "./pages/BatchPage";
 import { EditorPage } from "./pages/EditorPage";
 import { FlowsPage } from "./pages/FlowsPage";
 import { HomePage } from "./pages/HomePage";
+import { KnowledgePage } from "./pages/KnowledgePage";
 import { RunDetailPage } from "./pages/RunDetailPage";
 import { RunsPage } from "./pages/RunsPage";
 
@@ -26,6 +27,7 @@ export function App() {
         <Route path="runs" element={<RunsPage />} />
         <Route path="runs/:id" element={<RunDetailPage />} />
         <Route path="batches/:id" element={<BatchPage />} />
+        <Route path="knowledge" element={<KnowledgePage />} />
         <Route path="*" element={<NotFound />} />
       </Route>
     </Routes>
