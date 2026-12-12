@@ -246,7 +246,15 @@ def _expand_condition(block: Block, ctx: CompileContext) -> Expansion:
             match_text=str(s["value"]),
             case_sensitive=False,
         )
-        return Expansion([router], [], {"in": [(router["id"], "input_text")]}, exits)
+        # 未接 true/false_case_message 時路由器輸出空字串，所以原文也要接進去
+        entries = {
+            "in": [
+                (router["id"], "input_text"),
+                (router["id"], "true_case_message"),
+                (router["id"], "false_case_message"),
+            ]
+        }
+        return Expansion([router], [], entries, exits)
     condition = str(s["value"]).replace("{", "{{").replace("}", "}}")
     prompt = _prompt_node(
         f"{bid}__judge_prompt",
