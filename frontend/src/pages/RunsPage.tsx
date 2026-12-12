@@ -49,10 +49,20 @@ function BatchBar({ runs }: { runs: Run[] }) {
 
 function DetailPanel({ runId }: { runId: string }) {
   const [run, setRun] = useState<RunDetail | null>(null);
+  const [error, setError] = useState<string | null>(null);
   useEffect(() => {
+    let active = true;
     setRun(null);
-    api.getRun(runId).then(setRun).catch(() => setRun(null));
+    setError(null);
+    api
+      .getRun(runId)
+      .then((r) => active && setRun(r))
+      .catch((e) => active && setError(e instanceof ApiError ? e.message : "無法載入這筆執行。"));
+    return () => {
+      active = false;
+    };
   }, [runId]);
+  if (error) return <div className="panel detail"><div className="error-banner" role="alert">{error}</div></div>;
   if (!run) return <div className="panel detail loading">載入中…</div>;
   const failedStep = run.steps.find((s) => s.status === "failed");
   const failedBlock = run.spec.blocks.find((b) => b.id === failedStep?.block_id);
@@ -156,7 +166,7 @@ export function RunsPage() {
       <div className="runs-layout">
         <div className="panel">
           {runs === null ? (
-            <p className="loading">載入中…</p>
+            <p className={error ? "muted" : "loading"}>{error ? "執行紀錄沒有載入，請確認後端正在執行後重新整理。" : "載入中…"}</p>
           ) : runs.length === 0 ? (
             <div className="empty">
               <h2>沒有符合的執行</h2>

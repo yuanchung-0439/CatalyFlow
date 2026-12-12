@@ -154,7 +154,14 @@ export function FlowsPage() {
           </form>
         )}
         {flows === null ? (
-          <p className="loading">載入流程…</p>
+          error ? (
+            <div className="empty">
+              <p>流程清單沒有載入。</p>
+              <button className="btn" type="button" onClick={() => (setError(null), load())}>重新載入</button>
+            </div>
+          ) : (
+            <p className="loading">載入流程…</p>
+          )
         ) : flows.length === 0 ? (
           <div className="empty">
             <h2>還沒有流程</h2>

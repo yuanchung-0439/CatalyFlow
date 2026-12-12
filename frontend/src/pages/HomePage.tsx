@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { api } from "../api/client";
+import { ApiError, api } from "../api/client";
 import type { FlowStats, FlowSummary, OllamaStatus, Run } from "../api/types";
 import { EnergyFigure } from "../components/EnergyFigure";
 import { StatusBadge } from "../components/StatusBadge";
@@ -12,24 +12,53 @@ const MODEL_ROLES: Record<string, string> = {
   "bge-m3": "知識庫向量",
 };
 
+type HeroState =
+  | { kind: "loading" }
+  | { kind: "empty" }
+  | { kind: "error"; message: string }
+  | { kind: "ready"; flow: FlowSummary; stats: FlowStats };
+
+/** 挑積木最多、而且能算出元件數的流程；某個舊版本無法編譯時改用下一個。 */
+async function pickFlow(flows: FlowSummary[]): Promise<HeroState> {
+  const bySize = [...flows].sort((a, b) => b.block_types.length - a.block_types.length);
+  for (const flow of bySize) {
+    try {
+      return { kind: "ready", flow, stats: await api.flowStats(flow.id) };
+    } catch {
+      continue;
+    }
+  }
+  return { kind: "error", message: "目前的流程都無法編譯，請打開流程檢查問題後再儲存。" };
+}
+
 function Hero() {
-  const [flow, setFlow] = useState<FlowSummary | null>(null);
-  const [stats, setStats] = useState<FlowStats | null>(null);
-  const [empty, setEmpty] = useState(false);
+  const [state, setState] = useState<HeroState>({ kind: "loading" });
 
   useEffect(() => {
+    let active = true;
     api
       .listFlows()
-      .then(async (flows) => {
-        if (!flows.length) return setEmpty(true);
-        const biggest = [...flows].sort((a, b) => b.block_types.length - a.block_types.length)[0];
-        setFlow(biggest);
-        setStats(await api.flowStats(biggest.id));
-      })
-      .catch(() => setEmpty(true));
+      .then((flows) => (flows.length ? pickFlow(flows) : ({ kind: "empty" } as HeroState)))
+      .catch((e): HeroState => ({
+        kind: "error",
+        message: e instanceof ApiError ? e.message : "無法載入流程，請確認後端正在執行。",
+      }))
+      .then((next) => active && setState(next));
+    return () => {
+      active = false;
+    };
   }, []);
 
-  if (empty) {
+  if (state.kind === "error") {
+    return (
+      <div className="panel empty" style={{ marginBottom: 28 }}>
+        <h2>流程摘要沒有載入</h2>
+        <p>{state.message}</p>
+        <Link className="btn" to="/flows">前往流程</Link>
+      </div>
+    );
+  }
+  if (state.kind === "empty") {
     return (
       <div className="panel empty" style={{ marginBottom: 28 }}>
         <h2>還沒有任何流程</h2>
@@ -38,7 +67,10 @@ function Hero() {
       </div>
     );
   }
-  if (!flow || !stats) return <div className="panel loading" style={{ marginBottom: 28 }}>載入流程…</div>;
+  if (state.kind === "loading") {
+    return <div className="panel loading" style={{ marginBottom: 28 }}>載入流程…</div>;
+  }
+  const { flow, stats } = state;
   return (
     <div className="panel energy">
       <figure>
@@ -61,8 +93,9 @@ function Hero() {
 
 function RecentRuns() {
   const [runs, setRuns] = useState<Run[] | null>(null);
+  const [failed, setFailed] = useState(false);
   useEffect(() => {
-    api.listRuns({ limit: 5 }).then(setRuns).catch(() => setRuns([]));
+    api.listRuns({ limit: 5 }).then(setRuns).catch(() => setFailed(true));
   }, []);
   return (
     <div className="panel">
@@ -70,7 +103,9 @@ function RecentRuns() {
         <h2 style={{ margin: 0 }}>最近的執行</h2>
         <Link to="/runs">全部執行紀錄</Link>
       </div>
-      {runs === null ? (
+      {failed ? (
+        <p className="muted">執行紀錄沒有載入，請確認後端正在執行後重新整理。</p>
+      ) : runs === null ? (
         <p className="loading">載入中…</p>
       ) : runs.length === 0 ? (
         <p className="muted">還沒有執行過任何流程。打開一個流程，按「執行」試試看。</p>
