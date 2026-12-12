@@ -1,3 +1,4 @@
+import asyncio
 import json
 import logging
 import uuid
@@ -82,32 +83,39 @@ async def execute_run(
 ) -> None:
     """執行一筆紀錄：編譯它綁定的版本，逐段執行，前一段的 handoff 當下一段的輸入。"""
     sessions = session_factory()
-    async with sessions() as session:
-        run = await session.get(Run, run_id)
-        if run is None:
-            logger.warning("找不到執行 %s", run_id)
-            return
-        version = await session.get(FlowVersion, run.flow_version_id)
-        assert version is not None
-        spec = FlowSpec.model_validate(version.spec)
-        input_value = run.input_ref
-        ctx = await compile_context(session)
-        await persist.mark_run(session, run_id, "running")
-        await session.commit()
+
+    async def publish_event(message: dict[str, Any]) -> None:
+        try:
+            await publish(run_id, message)
+        except Exception as exc:
+            logger.warning("執行 %s 的 Redis 事件發布失敗（%s）", run_id, type(exc).__name__)
 
     async def finish(status: str, error: str | None = None) -> None:
         async with sessions() as session:
             await persist.mark_run(session, run_id, status, error)
             await session.commit()
-        await publish(run_id, {"type": "run_end", "status": status, "error": error})
+        await publish_event({"type": "run_end", "status": status, "error": error})
 
     async def on_event(event: StepEvent) -> None:
         async with sessions() as session:
             await persist.record_step(session, run_id, event)
             await session.commit()
-        await publish(run_id, step_message(event))
+        await publish_event(step_message(event))
 
-    try:
+    async def run_flow() -> None:
+        async with sessions() as session:
+            run = await session.get(Run, run_id)
+            if run is None:
+                logger.warning("找不到執行 %s", run_id)
+                return
+            version = await session.get(FlowVersion, run.flow_version_id)
+            assert version is not None
+            spec = FlowSpec.model_validate(version.spec)
+            input_value = run.input_ref
+            ctx = await compile_context(session)
+            await persist.mark_run(session, run_id, "running")
+            await session.commit()
+
         problem = await ollama_problem(spec)
         if problem is not None:
             block_id, message = problem
@@ -120,7 +128,7 @@ async def execute_run(
         for segment in compiled.segments:
             result = await runner(segment, current, on_event)
             if result.failed_block is not None or result.error:
-                await finish("failed", result.error or "執行失敗")
+                await finish("failed", result.error or "積木執行失敗，請檢查積木設定與輸入後重試。")
                 return
             outputs.update({k: v for k, v in result.outputs.items() if k != "handoff"})
             current = result.outputs.get("handoff", "")
@@ -128,8 +136,18 @@ async def execute_run(
             await persist.record_run_result(session, run_id, outputs)
             await session.commit()
         await finish("done")
-    except CompileError as exc:
-        await finish("failed", f"流程無法編譯：{exc}")
-    except Exception as exc:  # noqa: BLE001 - worker 不可因單筆執行而崩潰
-        logger.exception("執行 %s 失敗", run_id)
-        await finish("failed", humanize_error(exc, ""))
+
+    try:
+        try:
+            await run_flow()
+        except CompileError as exc:
+            await finish("failed", f"流程無法編譯：{exc}")
+        except Exception as exc:
+            logger.exception("執行 %s 失敗", run_id)
+            await finish("failed", humanize_error(exc, ""))
+    except asyncio.CancelledError:
+        try:
+            await finish("failed", "執行超過時間限制或被中止，請重新執行。")
+        except Exception:
+            logger.exception("無法儲存執行 %s 中止後的狀態", run_id)
+        raise

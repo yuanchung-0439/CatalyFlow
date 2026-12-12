@@ -86,7 +86,9 @@ async def test_batch_with_broken_pdf_fails_only_that_run(client, queue):
     broken = next(r for r in batch["runs"] if r["input_name"] == "broken.pdf")
     detail = (await client.get(f"/api/runs/{broken['id']}")).json()
     assert detail["error"] and "Traceback" not in detail["error"]
-    assert any(s["block_id"] == "dp" and s["status"] == "failed" for s in detail["steps"])
+    assert all(word in detail["error"] for word in ("broken.pdf", "損毀", "OCR"))
+    step = next(s for s in detail["steps"] if s["block_id"] == "dp")
+    assert step["status"] == "failed" and step["error"] == detail["error"]
     good = next(r for r in batch["runs"] if r["input_name"] == "one.pdf")
     detail = (await client.get(f"/api/runs/{good['id']}")).json()
     assert "contracts" in detail["outputs"][0]["content"]

@@ -1,10 +1,14 @@
+import asyncio
 import subprocess
 import uuid
 from pathlib import Path
 
+import pytest
+from redis.exceptions import ConnectionError as RedisConnectionError
 from sqlalchemy import select
 
 from catalyflow.db.models import Run, RunOutput, RunStep
+from catalyflow.runner import persist, pipeline
 from catalyflow.runner.events import StepEvent, StepStatus
 from catalyflow.runner.persist import PREVIEW_LIMIT, preview
 from catalyflow.runner.pipeline import execute_run
@@ -110,7 +114,88 @@ async def test_unexpected_exception_does_not_escape(client, queue, db):
     await execute_run(run_id, runner=broken, publish=Published())
     async with db() as session:
         run = await session.get(Run, run_id)
-    assert run.status == "failed" and "boom" in run.error
+    assert run.status == "failed"
+    assert run.error == "流程執行失敗：boom。請檢查流程設定與輸入後重試。"
+
+
+@pytest.mark.parametrize("status", ["done", "failed"])
+async def test_terminal_publish_failure_preserves_committed_status(
+    client, queue, db, caplog, status
+):
+    _, run_id = await create_text_run(client, queue, spec=echo_spec())
+    attempts = []
+    error = "無法執行這個積木，請檢查積木設定。" if status == "failed" else None
+    runner = FakeRunner({0: SegmentResult(error=error)})
+
+    async def publish(run_id, message):
+        if message.get("type") == "run_end":
+            attempts.append(message["status"])
+            raise RedisConnectionError("連線中斷")
+
+    await execute_run(run_id, runner=runner, publish=publish)
+    async with db() as session:
+        run = await session.get(Run, run_id)
+        assert (run.status, run.error) == (status, error)
+    assert attempts == [status]
+    assert "Redis" in caplog.text
+
+
+async def test_step_publish_failure_still_records_steps_and_outputs(client, queue, db, caplog):
+    _, run_id = await create_text_run(client, queue, spec=echo_spec())
+    terminal = []
+
+    async def publish(run_id, message):
+        if message.get("type") == "run_end":
+            terminal.append(message["status"])
+        else:
+            raise RedisConnectionError("連線中斷")
+
+    await execute_run(run_id, runner=FakeRunner(), publish=publish)
+    async with db() as session:
+        steps = (await session.scalars(select(RunStep).where(RunStep.run_id == run_id))).all()
+        output = await session.get(RunOutput, (run_id, "out"))
+        assert {(step.block_id, step.status) for step in steps} == {("in", "done"), ("out", "done")}
+        assert output.content == "out 輸出"
+    assert terminal == ["done"] and "Redis" in caplog.text
+
+
+async def test_step_database_failure_marks_run_failed(client, queue, db, monkeypatch):
+    _, run_id = await create_text_run(client, queue, spec=echo_spec())
+
+    async def broken(session, run_id, event):
+        raise RuntimeError("寫入步驟失敗")
+
+    monkeypatch.setattr(persist, "record_step", broken)
+    published = Published()
+    await asyncio.wait_for(execute_run(run_id, publish=published), timeout=5)
+    async with db() as session:
+        run = await session.get(Run, run_id)
+        assert run.status == "failed" and "儲存" in run.error
+    assert published[-1]["status"] == "failed"
+
+
+@pytest.mark.parametrize("stage", ["compile_context", "runner"])
+async def test_cancelled_run_is_marked_failed_and_reraises(client, queue, db, monkeypatch, stage):
+    _, run_id = await create_text_run(client, queue, spec=echo_spec())
+    entered = asyncio.Event()
+
+    async def blocked(*args):
+        entered.set()
+        await asyncio.Event().wait()
+
+    if stage == "compile_context":
+        monkeypatch.setattr(pipeline, "compile_context", blocked)
+    published = Published()
+    task = asyncio.create_task(execute_run(run_id, runner=blocked, publish=published))
+    await asyncio.wait_for(entered.wait(), timeout=5)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    async with db() as session:
+        run = await session.get(Run, run_id)
+        assert run.status == "failed" and run.finished_at
+        assert "時間限制" in run.error and "中止" in run.error
+    assert published[-1]["status"] == "failed"
 
 
 def test_preview_marks_truncation():

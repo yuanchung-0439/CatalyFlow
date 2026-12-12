@@ -1,5 +1,10 @@
+import asyncio
+import json
+
 import httpx
 import pytest
+from lfx.events import event_manager
+from lfx.run import base
 
 from catalyflow.compiler.compile import CompiledSegment, compile_flow
 from catalyflow.compiler.expand import CompileContext
@@ -65,6 +70,29 @@ async def test_node_error_marks_block_failed_with_readable_message():
     assert "breeze2:8b" in result.error and "ollama pull" in result.error
 
 
+async def test_emit_failure_accounts_for_every_queued_event(monkeypatch):
+    segment = fake_segment(["b__chat"])
+    queues = []
+
+    def capture_queue(queue):
+        queues.append(queue)
+        return queue
+
+    async def run_flow(event_manager, **kwargs):
+        for name, data in [("build_start", {"id": "b__chat"}), end("b__chat")]:
+            message = json.dumps({"event": name, "data": data}).encode()
+            event_manager.put_nowait((None, message, 0))
+
+    async def broken(event):
+        raise RuntimeError("無法儲存積木狀態")
+
+    monkeypatch.setattr(event_manager, "create_default_event_manager", capture_queue)
+    monkeypatch.setattr(base, "run_flow", run_flow)
+    result = await asyncio.wait_for(run_segment(segment, "測試", broken), timeout=1)
+    assert result.failed_block == "b" and "儲存" in result.error
+    await asyncio.wait_for(queues[0].join(), timeout=1)
+
+
 def test_humanize_connection_refused():
     message = humanize_error(httpx.ConnectError("[Errno 61] Connection refused"), "b2")
     assert "無法連線到 Ollama" in message
@@ -74,6 +102,17 @@ def test_humanize_model_missing():
     error = RuntimeError('model "qwen3:4b-instruct" not found, try pulling it')
     message = humanize_error(error, "b")
     assert message == "模型 qwen3:4b-instruct 尚未下載，請執行 ollama pull qwen3:4b-instruct"
+
+
+@pytest.mark.parametrize("source", ["original_exception", "cause"])
+def test_humanize_run_error_uses_wrapped_exception(source):
+    cause = httpx.ConnectError("Connection refused")
+    if source == "original_exception":
+        error = base.RunError("Failed to execute graph", cause)
+    else:
+        error = base.RunError("Failed to execute graph")
+        error.__cause__ = cause
+    assert "無法連線到 Ollama" in humanize_error(error, "ag")
 
 
 def condition_spec():
@@ -119,3 +158,12 @@ async def test_real_run_agent():
     assert result.failed_block is None
     assert result.outputs["out"].strip()
     assert ("ag", StepStatus.DONE) in [(e.block_id, e.status) for e in events]
+
+
+def test_humanize_unknown_error_keeps_first_line_of_reason():
+    error = ValueError("context length 8192 exceeded\ntraceback details")
+    message = humanize_error(error, "ag")
+    assert "context length 8192 exceeded" in message
+    assert "traceback details" not in message
+    assert "請檢查積木設定與輸入後重試" in message
+
