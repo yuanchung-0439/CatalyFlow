@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { confirmLeave, createDirtyTracker, setUnsavedChanges } from "./unsaved";
+import { confirmLeave, createDirtyTracker, guardLeave, setUnsavedChanges } from "./unsaved";
 
 afterEach(() => {
   setUnsavedChanges(false);
@@ -33,5 +33,21 @@ describe("createDirtyTracker", () => {
     const tracker = createDirtyTracker();
     tracker.changed();
     expect(tracker.finishSave(tracker.beginSave())).toBe(false);
+  });
+});
+
+describe("guardLeave", () => {
+  it("有未儲存變更且選擇留下時取消連結的導覽", () => {
+    setUnsavedChanges(true);
+    vi.spyOn(window, "confirm").mockReturnValue(false);
+    const event = { preventDefault: vi.fn() };
+    guardLeave(event);
+    expect(event.preventDefault).toHaveBeenCalled();
+  });
+
+  it("沒有未儲存變更時不攔截", () => {
+    const event = { preventDefault: vi.fn() };
+    guardLeave(event);
+    expect(event.preventDefault).not.toHaveBeenCalled();
   });
 });

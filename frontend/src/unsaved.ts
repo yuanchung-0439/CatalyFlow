@@ -26,3 +26,8 @@ export function createDirtyTracker() {
     },
   };
 }
+
+/** 連結的 onClick：有未儲存變更且使用者選擇留下時，取消這次導覽。 */
+export function guardLeave(event: { preventDefault(): void }): void {
+  if (!confirmLeave()) event.preventDefault();
+}

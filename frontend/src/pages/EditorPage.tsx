@@ -17,7 +17,7 @@ import { executionOrder } from "../canvas/order";
 import { Palette } from "../canvas/Palette";
 import { toRunStep, useRunProgress } from "../canvas/RunOverlay";
 import { SettingsPanel } from "../canvas/SettingsPanel";
-import { confirmLeave, createDirtyTracker, setUnsavedChanges } from "../unsaved";
+import { createDirtyTracker, guardLeave, setUnsavedChanges } from "../unsaved";
 import { RunDialog } from "../components/RunDialog";
 import { StatusBadge } from "../components/StatusBadge";
 
@@ -243,7 +243,7 @@ function Editor({ flowId }: { flowId: string }) {
               className="btn quiet"
               to="/flows"
               aria-label="回到流程列表"
-              onClick={(e) => confirmLeave() || e.preventDefault()}
+              onClick={guardLeave}
             >
               ‹ 流程
             </Link>
@@ -339,7 +339,7 @@ function Editor({ flowId }: { flowId: string }) {
               </span>
             )}
             {progress.error && <span className="error">{progress.error}</span>}
-            <Link to={activeRun.batchId ? `/batches/${activeRun.batchId}` : `/runs/${runId}`} style={{ marginLeft: "auto" }}>
+            <Link to={activeRun.batchId ? `/batches/${activeRun.batchId}` : `/runs/${runId}`} style={{ marginLeft: "auto" }} onClick={guardLeave}>
               在執行紀錄中查看
             </Link>
             <button className="btn quiet" type="button" onClick={() => setActiveRun(null)}>結束檢視</button>
