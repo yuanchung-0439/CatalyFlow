@@ -1,7 +1,17 @@
 // 與後端 catalyflow/flowspec/blocks.py 相同的積木表，再加上畫布需要的中文說明與設定欄位。
 import type { BlockType, PortType } from "../api/types";
 
-export type FieldKind = "text" | "textarea" | "select" | "model" | "knowledge" | "number" | "range" | "checkbox";
+export type FieldKind =
+  | "text"
+  | "textarea"
+  | "select"
+  | "model"
+  | "knowledge"
+  | "number"
+  | "range"
+  | "checkbox"
+  | "switch"
+  | "schedule";
 
 export interface SettingField {
   key: string;
@@ -13,6 +23,8 @@ export interface SettingField {
   min?: number;
   max?: number;
   step?: number;
+  /** range 顯示的小數位數，預設 1。 */
+  decimals?: number;
   /** 只有在這個條件成立時才顯示。 */
   showIf?: (settings: Record<string, unknown>) => boolean;
 }
@@ -21,7 +33,6 @@ export interface BlockDef {
   type: BlockType;
   label: string;
   description: string;
-  phase: 1 | 2;
   inputs: Record<string, PortType>;
   outputs: Record<string, PortType>;
   portLabels?: Record<string, string>;
@@ -38,7 +49,6 @@ export const BLOCKS: Record<BlockType, BlockDef> = {
     type: "input",
     label: "輸入",
     description: "流程起點：一段文字或上傳的檔案。",
-    phase: 1,
     inputs: {},
     outputs: { out: "text" },
     components: () => 1,
@@ -61,7 +71,6 @@ export const BLOCKS: Record<BlockType, BlockDef> = {
     type: "doc_parse",
     label: "文件解析",
     description: "把 PDF、Word、圖片轉成文字。之後會自動切段。",
-    phase: 1,
     inputs: { in: "document" },
     outputs: { out: "text" },
     components: () => 3,
@@ -72,7 +81,6 @@ export const BLOCKS: Record<BlockType, BlockDef> = {
     type: "agent",
     label: "Agent",
     description: "一個有指示、可以使用工具的模型。",
-    phase: 1,
     inputs: { in: "text", tools: "data" },
     outputs: { out: "text" },
     portLabels: { in: "內容", tools: "工具" },
@@ -89,7 +97,6 @@ export const BLOCKS: Record<BlockType, BlockDef> = {
     type: "tool",
     label: "工具",
     description: "給 Agent 使用的能力，只能接到 Agent 的工具口。",
-    phase: 1,
     inputs: {},
     outputs: { out: "data" },
     components: () => 1,
@@ -112,7 +119,6 @@ export const BLOCKS: Record<BlockType, BlockDef> = {
     type: "knowledge",
     label: "知識庫",
     description: "從知識庫找出相關段落，連同問題一起往下傳。",
-    phase: 1,
     inputs: { in: "text" },
     outputs: { out: "text" },
     components: () => 4,
@@ -127,7 +133,6 @@ export const BLOCKS: Record<BlockType, BlockDef> = {
     type: "condition",
     label: "條件分支",
     description: "依內容走「是」或「否」兩條路，原文會原封不動往下傳。",
-    phase: 1,
     inputs: { in: "text" },
     outputs: { true: "text", false: "text" },
     portLabels: { true: "是", false: "否" },
@@ -153,41 +158,96 @@ export const BLOCKS: Record<BlockType, BlockDef> = {
   approval: {
     type: "approval",
     label: "人工審核",
-    description: "低信心結果暫停等人。",
-    phase: 2,
+    description: "符合送審條件時暫停，等人核准、修改或退回後再繼續。",
     inputs: { in: "text" },
     outputs: { out: "text" },
     components: () => 0,
-    fields: [],
-    defaults: {},
+    fields: [
+      LABEL_FIELD,
+      {
+        key: "mode",
+        label: "送審條件",
+        kind: "select",
+        required: true,
+        options: [
+          { value: "low_confidence", label: "信心低於門檻" },
+          { value: "always", label: "一律送審" },
+        ],
+      },
+      {
+        key: "threshold",
+        label: "信心門檻（0–100）",
+        kind: "range",
+        min: 0,
+        max: 100,
+        step: 1,
+        decimals: 0,
+        hint: "信心由評審模型對照原文評分。原文超過 6000 字或評分失敗時一律送審。",
+        showIf: (s) => s.mode !== "always",
+      },
+      { key: "instructions", label: "審核說明", kind: "textarea", hint: "審核者會在審核頁看到這段說明。" },
+    ],
+    defaults: { mode: "low_confidence", threshold: 70, instructions: "" },
   },
   safety: {
     type: "safety",
     label: "安全檢查",
-    description: "在流程中多加一道檢查。",
-    phase: 2,
+    description: "在流程中多加一道提示注入檢查，也可以在往下傳之前遮罩個資。",
     inputs: { in: "text" },
     outputs: { out: "text" },
     components: () => 0,
-    fields: [],
-    defaults: {},
+    fields: [
+      LABEL_FIELD,
+      { key: "injection", label: "檢查提示注入", kind: "switch", hint: "偵測到疑似提示注入時，攔下執行並記錄原因。" },
+      { key: "mask_pii", label: "往下傳之前遮罩個資", kind: "switch", hint: "例如把手機號碼換成 [手機號碼_1]，下一塊積木只看到遮罩後的內容。" },
+    ],
+    defaults: { injection: true, mask_pii: false },
   },
   schedule: {
     type: "schedule",
     label: "排程觸發",
-    description: "依時間自動啟動。",
-    phase: 2,
+    description: "依時間自動執行上線版，輸入是固定文字或收件匣裡的檔案。",
     inputs: {},
     outputs: { out: "text" },
-    components: () => 0,
-    fields: [],
-    defaults: {},
+    components: () => 1,
+    fields: [
+      LABEL_FIELD,
+      { key: "cron", label: "時間", kind: "schedule", required: true },
+      {
+        key: "kind",
+        label: "輸入類型",
+        kind: "select",
+        required: true,
+        options: [
+          { value: "text", label: "固定文字" },
+          { value: "file", label: "收件匣檔案" },
+        ],
+      },
+      {
+        key: "text",
+        label: "固定文字",
+        kind: "textarea",
+        required: true,
+        hint: "每次觸發都用這段文字當作輸入。",
+        showIf: (s) => s.kind !== "file",
+      },
+      { key: "retries", label: "重試次數（0–5）", kind: "number", min: 0, max: 5, step: 1 },
+      {
+        key: "retry_base_seconds",
+        label: "重試間隔秒數（10–3600）",
+        kind: "number",
+        min: 10,
+        max: 3600,
+        step: 1,
+        hint: "第一次重試等這麼久，之後每次加倍。全部失敗時會通知。",
+      },
+    ],
+    defaults: { cron: "0 9 * * *", kind: "text", text: "", retries: 3, retry_base_seconds: 30 },
   },
   output: {
     type: "output",
     label: "輸出",
     description: "流程的結果。",
-    phase: 1,
     inputs: { in: "text" },
     outputs: {},
     components: () => 1,
@@ -201,7 +261,7 @@ export const PORT_TYPE_LABELS: Record<PortType, string> = { text: "文字", docu
 export const PALETTE_GROUPS: { title: string; types: BlockType[] }[] = [
   { title: "起點與終點", types: ["input", "output"] },
   { title: "處理", types: ["doc_parse", "agent", "tool", "knowledge", "condition"] },
-  { title: "第二階段開放", types: ["approval", "safety", "schedule"] },
+  { title: "審核、安全與排程", types: ["approval", "safety", "schedule"] },
 ];
 
 export function blockLabel(type: BlockType, settings: Record<string, unknown>): string {

@@ -2,6 +2,7 @@ import { Handle, type NodeProps, Position } from "@xyflow/react";
 import type { PortType } from "../api/types";
 import { StatusBadge } from "../components/StatusBadge";
 import { duration } from "../format";
+import { describeCron } from "../cron";
 import { BLOCKS, blockLabel } from "./blockTypes";
 import type { BlockNode as BlockNodeType } from "./convert";
 import { Glyph } from "./glyphs";
@@ -37,8 +38,16 @@ function subtitle(type: string, s: Record<string, unknown>): string {
     }
     case "output":
       return "格式：文字";
+    case "approval":
+      return s.mode === "always" ? "一律送審" : `信心低於 ${s.threshold ?? 70} 送審`;
+    case "safety": {
+      const checks = [s.injection === false ? "" : "提示注入", s.mask_pii ? "遮罩個資" : ""].filter(Boolean);
+      return checks.length ? checks.join("、") : "沒有開啟任何檢查";
+    }
+    case "schedule":
+      return `${describeCron(String(s.cron ?? ""))}・${s.kind === "file" ? "收件匣檔案" : "固定文字"}`;
     default:
-      return "第二階段開放";
+      return "";
   }
 }
 
@@ -53,6 +62,9 @@ export function BlockNode({ data, selected }: NodeProps<BlockNodeType>) {
   if (step?.status === "running") classes.push("st-run");
   if (step?.status === "failed") classes.push("st-fail");
   if (step?.status === "skipped") classes.push("st-skip");
+  if (step?.status === "awaiting_approval") classes.push("st-review");
+  if (step?.status === "rejected") classes.push("st-return");
+  if (step?.status === "blocked") classes.push("st-block");
   const components = def.components(data.settings);
 
   return (

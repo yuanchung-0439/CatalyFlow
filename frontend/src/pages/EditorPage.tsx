@@ -9,7 +9,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { ApiError, api } from "../api/client";
-import type { Batch, BlockType, KnowledgeBase, ValidationIssue } from "../api/types";
+import type { Batch, BlockType, KnowledgeBase, StepStatus, ValidationIssue } from "../api/types";
 import { BLOCKS } from "../canvas/blockTypes";
 import { Canvas } from "../canvas/Canvas";
 import { type BlockNode, canvasFromSpec, newBlockId, removeBlock, specFromCanvas } from "../canvas/convert";
@@ -20,6 +20,16 @@ import { SettingsPanel } from "../canvas/SettingsPanel";
 import { createDirtyTracker, guardLeave, setUnsavedChanges } from "../unsaved";
 import { RunDialog } from "../components/RunDialog";
 import { StatusBadge } from "../components/StatusBadge";
+
+const PROGRESS_CLASS: Partial<Record<StepStatus, string>> = {
+  done: "done",
+  running: "run",
+  failed: "fail",
+  skipped: "skip",
+  awaiting_approval: "review",
+  rejected: "fail",
+  blocked: "fail",
+};
 
 function withIssues(nodes: BlockNode[], issues: ValidationIssue[]): BlockNode[] {
   return nodes.map((node) => {
@@ -137,7 +147,9 @@ function Editor({ flowId }: { flowId: string }) {
     () => displayNodes.find((n) => n.id === selectedId) ?? null,
     [displayNodes, selectedId],
   );
-  const inputKind = nodes.find((n) => n.data.blockType === "input")?.data.settings.kind === "file" ? "file" : "text";
+  // 排程觸發的流程也能手動執行：輸入類型照排程積木（收件匣檔案 → 上傳檔案）
+  const start = nodes.find((n) => n.data.blockType === "input" || n.data.blockType === "schedule");
+  const inputKind = start?.data.settings.kind === "file" ? "file" : "text";
 
   function openRun() {
     if (dirty) return notify("請先儲存，執行的是已儲存的版本。");
@@ -314,7 +326,7 @@ function Editor({ flowId }: { flowId: string }) {
             <div className="progress" aria-label="積木進度">
               {executionOrder(specFromCanvas(nodes, edges)).map((id) => {
                 const status = progress.steps[id]?.status;
-                return <i key={id} className={status === "done" ? "done" : status === "running" ? "run" : status === "failed" ? "fail" : status === "skipped" ? "skip" : ""} />;
+                return <i key={id} className={status ? PROGRESS_CLASS[status] ?? "" : ""} />;
               })}
             </div>
             {activeRun.runIds.length > 1 ? (

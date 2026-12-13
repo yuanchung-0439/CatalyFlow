@@ -12,15 +12,13 @@ export function Palette({ onAdd }: { onAdd: (type: BlockType) => void }) {
           <h3>{group.title}</h3>
           {group.types.map((type) => {
             const def = BLOCKS[type];
-            const locked = def.phase === 2;
             return (
               <button
                 key={type}
                 type="button"
-                className={`tile${locked ? " locked" : ""}`}
-                disabled={locked}
-                title={locked ? "第二階段開放" : `${def.description}（拖到畫布，或點一下加入）`}
-                draggable={!locked}
+                className="tile"
+                title={`${def.description}（拖到畫布，或點一下加入）`}
+                draggable
                 onDragStart={(event) => {
                   event.dataTransfer.setData(DRAG_TYPE, type);
                   event.dataTransfer.effectAllowed = "move";

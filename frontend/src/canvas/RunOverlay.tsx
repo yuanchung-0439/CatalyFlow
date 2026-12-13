@@ -12,7 +12,7 @@ export interface StepView {
 export type StepMap = Record<string, StepView>;
 
 const EMPTY: StepView = { status: "pending", outputPreview: null, error: null, elapsedMs: null };
-const FINAL: StepStatus[] = ["done", "failed", "skipped"];
+const FINAL: StepStatus[] = ["done", "failed", "skipped", "awaiting_approval", "rejected", "blocked"];
 
 export function initialSteps(blockIds: string[]): StepMap {
   return Object.fromEntries(blockIds.map((id) => [id, EMPTY]));
@@ -50,7 +50,8 @@ export interface RunProgress {
   steps: StepMap;
 }
 
-const ENDED: RunStatus[] = ["done", "failed"];
+/** 這些狀態下串流會結束；等待審核的執行在核准後重新訂閱。 */
+export const ENDED: RunStatus[] = ["done", "failed", "rejected", "blocked", "awaiting_approval"];
 
 /** 套用一個 SSE 事件。執行結束後，晚到的 snapshot 或步驟事件不會把整體狀態改回去。 */
 export function applyRunEvent(progress: RunProgress, event: RunEvent): RunProgress {

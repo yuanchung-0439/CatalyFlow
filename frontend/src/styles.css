@@ -91,6 +91,9 @@ h2 { font-size: 17px; font-weight: 700; margin: 0 0 12px; }
 .s-done { color: var(--st-done); } .s-done .dot { background: var(--st-done); }
 .s-fail { color: var(--st-fail); } .s-fail .dot { background: var(--st-fail); }
 .s-skip { color: #8A92A3; } .s-skip .dot { background: transparent; box-shadow: inset 0 0 0 1.5px var(--st-wait); }
+.s-review { color: var(--catalyst); } .s-review .dot { background: var(--catalyst); }
+.s-return { color: #875020; } .s-return .dot { background: var(--port-doc); }
+.s-block { color: var(--ink); } .s-block .dot { background: var(--ink); border-radius: 2px; }
 
 /* 首頁：反應能量圖 */
 .energy { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 0; overflow: hidden; margin-bottom: 28px; }
@@ -151,8 +154,6 @@ h2 { font-size: 17px; font-weight: 700; margin: 0 0 12px; }
 .tile { display: flex; align-items: center; gap: 9px; padding: 7px 8px; border-radius: 6px; cursor: grab; font-size: 14px; }
 .tile:hover { background: var(--slide); }
 .tile .glyph { width: 26px; height: 26px; border-radius: 6px; display: grid; place-items: center; background: var(--slide); flex: none; }
-.tile.locked { color: #9AA3B2; cursor: not-allowed; }
-.tile.locked:hover { background: none; }
 .tile small { margin-left: auto; font-size: 11px; color: #9AA3B2; }
 
 .canvas-wrap { position: relative; overflow: auto; background-color: #F7F9FC;
@@ -188,6 +189,9 @@ h2 { font-size: 17px; font-weight: 700; margin: 0 0 12px; }
 .node.st-run { border-color: var(--st-run); }
 .node.st-fail { border-color: var(--st-fail); }
 .node.st-skip { opacity: .5; border-style: dashed; }
+.node.st-review { border-color: var(--catalyst); background: var(--catalyst-soft); }
+.node.st-return { border: 1.5px dashed var(--port-doc); background: #F6EDE4; }
+.node.st-block { border: 3px double var(--ink); background: var(--slide); }
 .node.st-run.selected { box-shadow: 0 0 0 3px rgba(217,142,4,.18); }
 .node.st-run::after {
   content: ""; position: absolute; inset: -6px; border-radius: 14px;
@@ -360,6 +364,7 @@ h2 { font-size: 17px; font-weight: 700; margin: 0 0 12px; }
 .runbar .error { color: var(--st-fail); }
 .runbar .progress i.fail { background: var(--st-fail); }
 .runbar .progress i.skip { background: transparent; box-shadow: inset 0 0 0 1px #C3C9D4; }
+.runbar .progress i.review { background: var(--catalyst); }
 .link-button { border: none; background: none; padding: 0; text-align: left; cursor: pointer; font: inherit; color: inherit; }
 .link-button:hover { color: var(--catalyst); }
 .table tbody tr { cursor: default; }
@@ -377,3 +382,20 @@ h2 { font-size: 17px; font-weight: 700; margin: 0 0 12px; }
 .canvas-wrap .port-name { background: rgba(247,249,252,.9); padding: 0 3px; border-radius: 3px; pointer-events: none; z-index: 1; }
 .canvas-wrap .port-name.left { left: auto; right: calc(100% + 9px); }
 .canvas-wrap .port-name.right { right: auto; left: calc(100% + 9px); }
+
+/* 第二階段：提示、開關、上線版 */
+.notice { display: block; padding: 12px 14px; border: 1px solid var(--hair); border-radius: 8px; background: var(--slide); font-size: 14px; }
+.notice.warn { background: #FDF5E5; border-color: #EAD4A4; }
+.notice.good { background: #E6F4F0; border-color: #8CCBB9; }
+.notice p { margin: 2px 0 4px; }
+mark, .pii-token { background: #FBE6AB; color: var(--ink); border-radius: 3px; padding: 1px 3px; }
+.switch-field { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.switch-field label { margin: 0; }
+.switch-field input { appearance: none; margin: 0; width: 34px; height: 20px; padding: 2px; border: 1px solid var(--hair); border-radius: 11px; background: var(--slide); flex: none; cursor: pointer; }
+.switch-field input::before { content: ""; display: block; width: 14px; height: 14px; border-radius: 50%; background: var(--graphite); }
+.switch-field input:checked { background: var(--catalyst); border-color: var(--catalyst); }
+.switch-field input:checked::before { transform: translateX(14px); background: #fff; }
+@media (prefers-reduced-motion: no-preference) { .switch-field input::before { transition: transform .15s; } }
+.toolbar .title .live-version { background: #E6F4F0; color: var(--port-tool); border-color: #8CCBB9; white-space: nowrap; }
+.force-fieldset { border: 1px solid var(--hair); border-radius: 8px; margin: 0; padding: 10px 14px 14px; min-width: 0; }
+.force-fieldset legend { padding: 0 6px; font-weight: 600; }

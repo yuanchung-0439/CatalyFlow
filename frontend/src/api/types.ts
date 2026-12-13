@@ -85,9 +85,24 @@ export interface FlowVersion {
   created_at: string;
 }
 
-export type RunStatus = "queued" | "running" | "done" | "failed";
+export type RunStatus =
+  | "queued"
+  | "running"
+  | "done"
+  | "failed"
+  | "awaiting_approval"
+  | "rejected"
+  | "blocked";
 /** skipped：執行成功結束時沒有走到的積木，例如條件分支沒走的路線。 */
-export type StepStatus = "pending" | "running" | "done" | "failed" | "skipped";
+export type StepStatus =
+  | "pending"
+  | "running"
+  | "done"
+  | "failed"
+  | "skipped"
+  | "awaiting_approval"
+  | "rejected"
+  | "blocked";
 
 export interface RunStep {
   block_id: string;
