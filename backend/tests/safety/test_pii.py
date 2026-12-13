@@ -78,3 +78,11 @@ def test_long_text_is_fast():
     masked = mask_pii(text)
     assert time.perf_counter() - started < 1
     assert "0912" not in masked and len(text) > 60000
+
+
+def test_literal_token_in_the_text_is_not_reused():
+    text = "範本寫法是 [Email_1]，客戶來信 a@b.co"
+    masked, originals = mask_with_originals(text)
+    assert masked == "範本寫法是 [Email_1]，客戶來信 [Email_2]"
+    assert originals == {"[Email_2]": "a@b.co"}
+    assert restore_pii(masked, originals) == text

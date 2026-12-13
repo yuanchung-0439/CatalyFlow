@@ -48,15 +48,23 @@ def mask_with_originals(text: str) -> tuple[str, dict[str, str]]:
     originals: dict[str, str] = {}
     for label, pattern in _RULES:
         tokens: dict[str, str] = {}
+        # 原文裡已經寫著的標記（例如範本文字 [Email_1]）不能重用，新編號從它們之後開始
+        start = max(
+            (int(n) for n in re.findall(r"\[" + re.escape(label) + r"_(\d+)\]", text)),
+            default=0,
+        )
 
         def replace(
-            match: re.Match[str], label: str = label, tokens: dict[str, str] = tokens
+            match: re.Match[str],
+            label: str = label,
+            tokens: dict[str, str] = tokens,
+            start: int = start,
         ) -> str:
             value = match.group()
             if label == CARD and not _is_card(value):
                 return value
             if value not in tokens:
-                tokens[value] = f"[{label}_{len(tokens) + 1}]"
+                tokens[value] = f"[{label}_{start + len(tokens) + 1}]"
                 originals[tokens[value]] = value
             return tokens[value]
 
