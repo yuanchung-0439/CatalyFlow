@@ -34,12 +34,16 @@ def create_run(
     run_id: uuid.UUID | None = None,
     trigger: str = "manual",
     now: datetime | None = None,
+    attempt: int = 1,
+    retry_of: uuid.UUID | None = None,
 ) -> Run:
     run = Run(
         id=run_id or uuid.uuid4(),
         flow_version_id=flow_version_id,
         batch_id=batch_id,
         trigger=trigger,
+        attempt=attempt,
+        retry_of=retry_of,
         created_at=now if now is not None else utcnow(),
         input_kind=input_kind,
         input_ref=mask_pii(input_ref) if input_kind == "text" else input_ref,

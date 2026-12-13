@@ -44,8 +44,8 @@ class FakeQueue:
     def __init__(self):
         self.jobs = []
 
-    async def enqueue(self, name, *args):
-        self.jobs.append((name, *args))
+    async def enqueue(self, name, *args, defer_seconds=None):
+        self.jobs.append((name, *args) if defer_seconds is None else (name, *args, defer_seconds))
 
 
 @pytest.fixture

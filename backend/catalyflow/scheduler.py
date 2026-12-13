@@ -153,11 +153,16 @@ async def _store_input(run_id: uuid.UUID, text: str) -> None:
 
 
 async def _enqueue_runs(
-    session: AsyncSession, queue: JobQueue, runs: list[Run], now: datetime
+    session: AsyncSession,
+    queue: JobQueue,
+    runs: list[Run],
+    now: datetime,
+    *,
+    defer_seconds: int | None = None,
 ) -> str | None:
     for index, run in enumerate(runs):
         try:
-            await queue.enqueue("execute_run", str(run.id))
+            await queue.enqueue("execute_run", str(run.id), defer_seconds=defer_seconds)
         except Exception as exc:
             logger.warning("排程執行 %s 無法排入佇列（%s）", run.id, type(exc).__name__)
             error = "無法排入執行佇列，請確認 Redis 正在執行後重試。"
@@ -267,3 +272,60 @@ async def fire_due_schedules(now: datetime) -> list[uuid.UUID]:
                 type(exc).__name__,
             )
     return fired
+
+
+async def on_run_settled(run_id: uuid.UUID, status: str) -> None:
+    if status != "failed":
+        return
+    try:
+        async with session_factory()() as session:
+            run = await session.scalar(
+                select(Run)
+                .where(Run.id == run_id, Run.trigger == "schedule", Run.status == status)
+                .with_for_update()
+            )
+            if run is None or run.finished_at is None:
+                return
+            version = await session.get(FlowVersion, run.flow_version_id)
+            if version is None:
+                return
+            block = schedule_block(FlowSpec.model_validate(version.spec))
+            if block is None or run.attempt > block.settings.get("retries", 3):
+                return
+            await _retry_run(session, run, block, run.finished_at)
+    except Exception as exc:
+        logger.error(
+            "執行 %s 無法安排重試，請檢查排程原文與服務連線（%s）", run_id, type(exc).__name__
+        )
+
+
+async def _retry_run(session: AsyncSession, run: Run, block: Block, now: datetime) -> None:
+    first_id = run.retry_of or run.id
+    attempt = run.attempt + 1
+    existing = await session.scalar(
+        select(Run.id).where(Run.retry_of == first_id, Run.attempt == attempt)
+    )
+    if existing is not None:
+        return
+    text_input = run.input_kind == "text"
+    input_ref = schedule_text(run.flow_version_id, block) if text_input else run.input_ref
+    retry = persist.create_run(
+        session,
+        flow_version_id=run.flow_version_id,
+        trigger="schedule",
+        input_kind=run.input_kind,
+        input_ref=input_ref,
+        attempt=attempt,
+        retry_of=first_id,
+        now=now,
+    )
+    try:
+        if text_input:
+            await _store_input(retry.id, input_ref)
+        await session.commit()
+    except BaseException:
+        if text_input:
+            await _purge_input(retry.id)
+        raise
+    delay = block.settings.get("retry_base_seconds", 30) * 2 ** (run.attempt - 1)
+    await _enqueue_runs(session, get_queue(), [retry], now, defer_seconds=delay)

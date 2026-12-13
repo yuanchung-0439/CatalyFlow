@@ -187,9 +187,11 @@ async def _settle(
             await rawstore.purge(run_id)
         except Exception as exc:
             logger.warning("無法刪除執行 %s 暫存的原文（%s）", run_id, type(exc).__name__)
+        from catalyflow.scheduler import on_run_settled
         from catalyflow.testing.compare import on_run_finished
 
         await on_run_finished(run_id)  # 測試執行結束時排入評分
+        await on_run_settled(run_id, status)
     if end is not None:
         messages.append(end)
     for message in messages:

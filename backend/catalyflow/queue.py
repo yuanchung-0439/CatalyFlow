@@ -8,7 +8,7 @@ from catalyflow.config import get_settings
 
 
 class JobQueue(Protocol):
-    async def enqueue(self, name: str, *args: Any) -> None: ...
+    async def enqueue(self, name: str, *args: Any, defer_seconds: int | None = None) -> None: ...
 
 
 def redis_settings() -> RedisSettings:
@@ -19,10 +19,10 @@ class ArqQueue:
     def __init__(self) -> None:
         self._pool: ArqRedis | None = None
 
-    async def enqueue(self, name: str, *args: Any) -> None:
+    async def enqueue(self, name: str, *args: Any, defer_seconds: int | None = None) -> None:
         if self._pool is None:
             self._pool = await create_pool(redis_settings())
-        await self._pool.enqueue_job(name, *args)
+        await self._pool.enqueue_job(name, *args, _defer_by=defer_seconds)
 
 
 @lru_cache
