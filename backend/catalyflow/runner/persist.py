@@ -1,11 +1,12 @@
 """執行內容寫入資料庫的唯一入口：寫入前一律遮罩個資（設計文件 9.4）。"""
 
 import uuid
+from typing import Any
 
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from catalyflow.db.models import Run, RunOutput, RunStep, utcnow
+from catalyflow.db.models import Comparison, ComparisonItem, Run, RunOutput, RunStep, utcnow
 from catalyflow.runner.events import FINISHED_STEPS, StepEvent, StepStatus
 from catalyflow.safety.pii import mask_optional, mask_pii
 
@@ -21,11 +22,13 @@ def create_run(
     input_ref: str,
     batch_id: uuid.UUID | None = None,
     run_id: uuid.UUID | None = None,
+    trigger: str = "manual",
 ) -> Run:
     run = Run(
         id=run_id or uuid.uuid4(),
         flow_version_id=flow_version_id,
         batch_id=batch_id,
+        trigger=trigger,
         input_kind=input_kind,
         input_ref=mask_pii(input_ref) if input_kind == "text" else input_ref,
     )
@@ -118,3 +121,36 @@ async def mark_skipped(
 async def pending_approvals(session: AsyncSession, run_id: uuid.UUID) -> int:
     """這筆執行還在等人處理的審核數（人工審核功能加入前固定為 0）。"""
     return 0
+
+
+def mask_json(value: Any) -> Any:
+    if isinstance(value, str):
+        return mask_pii(value)
+    if isinstance(value, dict):
+        return {key: mask_json(field) for key, field in value.items()}
+    if isinstance(value, list):
+        return [mask_json(field) for field in value]
+    return value
+
+
+def write_comparison(
+    session: AsyncSession, comparison: Comparison, *, summary: dict[str, Any] | None = None,
+) -> None:
+    comparison.scoring = mask_json(comparison.scoring)
+    if summary is not None:
+        comparison.summary = mask_json(summary)
+        comparison.status = "done"
+        comparison.finished_at = utcnow()
+    session.add(comparison)
+
+
+def write_comparison_item(
+    session: AsyncSession,
+    item: ComparisonItem,
+    *,
+    passed: bool | None = None,
+    scored: bool = False,
+) -> None:
+    item.passed = passed
+    item.scored = scored
+    session.add(item)

@@ -4,7 +4,10 @@ from sqlalchemy import text
 
 # 使用者自己提供的原始資料，不是 CatalyFlow 產生的執行紀錄：
 # 知識庫的向量資料表存放上傳文件的段落
-EXCLUDED_TABLES = {"alembic_version", "langchain_pg_embedding", "langchain_pg_collection"}
+EXCLUDED_TABLES = {
+    "alembic_version", "langchain_pg_embedding", "langchain_pg_collection",
+    "test_cases",  # 測試案例保存使用者上傳的原始資料集，供兩個版本重複執行。
+}
 
 
 async def find_raw_pii(session, needles: list[str]) -> list[str]:

@@ -122,6 +122,9 @@ async def _drive(
                 await rawstore.purge(run_id)
             except Exception as exc:
                 logger.warning("無法刪除執行 %s 暫存的原文（%s）", run_id, type(exc).__name__)
+            from catalyflow.testing.compare import on_run_finished
+
+            await on_run_finished(run_id)
         if end is not None:
             messages.append(end)
         for message in messages:

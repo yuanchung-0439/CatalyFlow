@@ -1,0 +1,225 @@
+import asyncio
+import json
+import uuid
+from pathlib import Path
+
+import pytest
+from sqlalchemy import select
+
+from catalyflow.db.models import FlowVersion, Run
+from catalyflow.runner import rawstore
+from catalyflow.runner.events import StepEvent, StepStatus
+from catalyflow.runner.pipeline import execute_run
+from catalyflow.runner.segment_runner import SegmentResult
+from tests.pii_scan import find_raw_pii
+from tests.specs import doc_spec, echo_spec
+
+
+async def two_versions(client, spec=None):
+    spec = spec or echo_spec()
+    flow = await client.post("/api/flows", json={"name": "比較流程", "spec": spec})
+    assert flow.status_code == 201, flow.text
+    flow_id = flow.json()["id"]
+    updated = await client.put(f"/api/flows/{flow_id}", json={"spec": spec})
+    assert updated.json()["version"] == 2
+    return flow_id
+
+
+async def upload(client, flow_id, cases, files=()):
+    response = await client.post(
+        f"/api/flows/{flow_id}/test-sets",
+        data={"name": "測試集"},
+        files=[("cases", ("cases.json", json.dumps(cases))), *files],
+    )
+    assert response.status_code == 201, response.text
+    return response.json()["id"]
+
+
+async def start_comparison(client, flow_id, test_set_id, **fields):
+    return await client.post(
+        f"/api/flows/{flow_id}/comparisons",
+        json={"test_set_id": test_set_id, "version_a": 1, "version_b": 2,
+              "scoring": {"mode": "exact"}, **fields},
+    )
+
+
+async def execute_comparison_runs(db, queue, monkeypatch, run_case):
+    from catalyflow.testing import compare
+
+    monkeypatch.setattr(compare, "get_queue", lambda: queue)
+    execute_jobs = queue.jobs.copy()
+    queue.jobs.clear()
+    for job, raw_id in execute_jobs:
+        assert job == "execute_run"
+        run_id = uuid.UUID(raw_id)
+        async with db() as session:
+            run, version = (await session.execute(
+                select(Run, FlowVersion.number).join(FlowVersion).where(Run.id == run_id)
+            )).one()
+            assert run.trigger == "test"
+
+        async def runner(segment, text, on_event, version=version):
+            result = run_case(version, text)
+            if isinstance(result, SegmentResult):
+                return result
+            if segment.exits:
+                return SegmentResult(handoffs=dict.fromkeys(segment.exits, result))
+            await on_event(StepEvent("out", StepStatus.DONE, output=result, elapsed_ms=5))
+            return SegmentResult(outputs={"out": result})
+
+        await execute_run(run_id, runner=runner)
+        assert await rawstore.get_input(run_id) is None
+    assert len(queue.jobs) == len(execute_jobs)
+    assert all(job == "score_comparison_item" for job, _ in queue.jobs)
+
+
+async def score_jobs(queue):
+    from catalyflow.worker import score_comparison_item_job
+
+    await asyncio.gather(*(score_comparison_item_job({}, item) for _, item in queue.jobs))
+    await score_comparison_item_job({}, queue.jobs[0][1])
+
+
+@pytest.mark.parametrize("failed_run", [False, True])
+async def test_comparison_scores_and_flags_regressions(client, db, queue, monkeypatch, failed_run):
+    flow_id = await two_versions(client)
+    test_set_id = await upload(client, flow_id, [
+        {"input": "甲", "expected": "甲"}, {"input": "乙", "expected": "乙"},
+        {"input": "丙", "expected": " \t "},
+    ])
+    response = await start_comparison(client, flow_id, test_set_id)
+    assert response.status_code == 201, response.text
+    comparison_id = response.json()["id"]
+    detail_url = f"/api/comparisons/{comparison_id}"
+    pending = (await client.get(detail_url)).json()
+    assert pending["status"] == "running" and pending["summary"] is None
+    assert pending["progress"] == {"scored": 0, "total": 6}
+    assert len(queue.jobs) == 6
+
+    def run_case(version, text):
+        if version == 2 and text == "乙":
+            if failed_run:
+                return SegmentResult(failed_block="out", error="輸出失敗，請重試。")
+            return "錯誤答案"
+        return text
+
+    await execute_comparison_runs(db, queue, monkeypatch, run_case)
+    await score_jobs(queue)
+    detail = (await client.get(detail_url)).json()
+    assert detail["status"] == "done" and detail["finished_at"]
+    assert detail["output_block_id"] == "out"
+    assert detail["progress"] == {"scored": 6, "total": 6}
+    summary = detail["summary"]
+    for side, accuracy, passed in [("a", 1, 2), ("b", 0.5, 1)]:
+        assert summary[side]["accuracy"] == accuracy
+        assert summary[side]["passed"] == passed and summary[side]["scored"] == 2
+        assert summary[side]["avg_ms"] >= 0
+    assert summary["regressions"] == 1 and summary["improvements"] == 0
+    good, worse, without_expected = detail["items"]
+    assert [row["case"]["input_text"] for row in detail["items"]] == ["甲", "乙", "丙"]
+    assert good["a"]["output"] == "甲" and good["a"]["elapsed_ms"] is not None
+    assert not good["regression"] and worse["regression"] and not without_expected["regression"]
+    assert worse["a"]["passed"] is True and worse["b"]["passed"] is False
+    assert worse["b"]["status"] == ("failed" if failed_run else "done")
+    assert without_expected["b"]["passed"] is None
+    listed = (await client.get(f"/api/flows/{flow_id}/comparisons")).json()
+    assert [entry["id"] for entry in listed] == [comparison_id]
+    assert listed[0]["summary"] == summary
+    assert (await client.delete(f"/api/test-sets/{test_set_id}")).status_code == 409
+
+
+@pytest.mark.parametrize("file_input", [False, True])
+async def test_comparison_never_persists_raw_execution_pii(
+    client, db, queue, monkeypatch, file_input,
+):
+    original = "0912-345-678" if file_input else "testing@example.com"
+    if file_input:
+        from catalyflow.runner import pipeline
+
+        async def no_model_problem(spec):
+            return None
+
+        monkeypatch.setattr(pipeline, "ollama_problem", no_model_problem)
+        flow_id = await two_versions(client, doc_spec())
+        filename = f"{original}.txt"
+        test_set_id = await upload(client, flow_id, [{"input": filename, "expected": "文件"}],
+                                   [("files", (filename, b"document"))])
+
+        def run_case(version, path):
+            if path != "文件":
+                assert Path(path).read_bytes() == b"document"
+            return "文件"
+
+    else:
+        flow_id = await two_versions(client)
+        test_set_id = await upload(client, flow_id, [{"input": original, "expected": original}])
+
+        def run_case(version, text):
+            assert text == original
+            return text
+
+    response = await start_comparison(client, flow_id, test_set_id)
+    assert response.status_code == 201, response.text
+    await execute_comparison_runs(db, queue, monkeypatch, run_case)
+    await score_jobs(queue)
+    detail = (await client.get(f"/api/comparisons/{response.json()['id']}")).json()
+    assert detail["status"] == "done" and detail["summary"]["a"]["accuracy"] == 1
+    if not file_input:
+        assert detail["items"][0]["a"]["output"] == "[Email_1]"
+    async with db() as session:
+        assert await find_raw_pii(session, [original]) == []
+
+
+async def test_comparison_settles_unqueued_runs_after_queue_failure(client, db, queue, monkeypatch):
+    flow_id = await two_versions(client)
+    test_set_id = await upload(client, flow_id, [{"input": "甲", "expected": "甲"}])
+    enqueue = queue.enqueue
+
+    async def enqueue_one_run(job, item):
+        if job == "execute_run" and queue.jobs:
+            raise ConnectionError
+        await enqueue(job, item)
+
+    monkeypatch.setattr(queue, "enqueue", enqueue_one_run)
+    response = await start_comparison(client, flow_id, test_set_id)
+    assert response.status_code == 503, response.text
+    [comparison] = (await client.get(f"/api/flows/{flow_id}/comparisons")).json()
+    detail_url = f"/api/comparisons/{comparison['id']}"
+    detail = (await client.get(detail_url)).json()
+    assert detail["progress"] == {"scored": 1, "total": 2}
+    [row] = detail["items"]
+    assert row["b"]["status"] == "failed" and row["b"]["passed"] is False
+    assert await rawstore.get_input(uuid.UUID(row["b"]["run_id"])) is None
+    await execute_comparison_runs(db, queue, monkeypatch, lambda version, text: text)
+    await score_jobs(queue)
+    detail = (await client.get(detail_url)).json()
+    assert detail["status"] == "done" and detail["summary"]["regressions"] == 1
+
+
+async def test_comparison_judge_counts_improvements(client, db, queue, monkeypatch):
+    from catalyflow.testing import scoring
+
+    def judge(output, expected, *, question, model):
+        assert question == "需要哪些資料？"
+        assert expected == "請留下 [Email_1]"
+        assert model == "評審模型:測試"
+        return "是，符合" if output == "請提供電子郵件" else "否"
+
+    monkeypatch.setattr(scoring, "judge_answer", judge)
+    flow_id = await two_versions(client)
+    test_set_id = await upload(client, flow_id, [
+        {"input": "需要哪些資料？", "expected": "請留下 testing@example.com"},
+    ])
+    response = await start_comparison(
+        client, flow_id, test_set_id, scoring={"mode": "judge", "judge_model": "評審模型:測試"},
+    )
+    assert response.status_code == 201, response.text
+    def run_case(version, text):
+        return "請提供電子郵件" if version == 2 else "錯誤答案"
+
+    await execute_comparison_runs(db, queue, monkeypatch, run_case)
+    await score_jobs(queue)
+    detail = (await client.get(f"/api/comparisons/{response.json()['id']}")).json()
+    assert detail["summary"]["improvements"] == 1 and detail["summary"]["regressions"] == 0
+    [row] = detail["items"]
+    assert row["a"]["passed"] is False and row["b"]["passed"] is True
