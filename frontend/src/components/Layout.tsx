@@ -85,7 +85,20 @@ const NAV = [
   },
 ];
 
-const PHASE_TWO = ["審核佇列", "測試比較", "排程"];
+const OPS_NAV = [
+  {
+    to: "/schedules",
+    label: "排程",
+    icon: (
+      <>
+        <circle cx="9" cy="9" r="6.5" fill="none" stroke="currentColor" strokeWidth="1.5" />
+        <path d="M9 5v4l2.5 2" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+      </>
+    ),
+  },
+];
+
+const PHASE_TWO = ["審核佇列", "測試比較"];
 
 export function Brand() {
   return (
@@ -116,6 +129,12 @@ export function Layout() {
               {label}
               <small>第二階段</small>
             </a>
+          ))}
+          {OPS_NAV.map((item) => (
+            <NavLink key={item.to} to={item.to} onClick={guardLeave}>
+              <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">{item.icon}</svg>
+              {item.label}
+            </NavLink>
           ))}
         </div>
         <OllamaFoot />

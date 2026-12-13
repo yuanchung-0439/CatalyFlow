@@ -5,12 +5,14 @@ import type {
   FlowStats,
   FlowSummary,
   FlowVersion,
+  Inbox,
   KnowledgeBase,
   OllamaStatus,
   PromotionCheck,
   Run,
   RunDetail,
   RunEvent,
+  Schedule,
   StartRunResult,
   Template,
   ValidationIssue,
@@ -100,7 +102,7 @@ export const api = {
         ? { method: "POST", body: filesForm(input.files) }
         : json("POST", { text: input.text }),
     ),
-  listRuns: (params: { flow_id?: string; status?: string; limit?: number } = {}) =>
+  listRuns: (params: { flow_id?: string; status?: string; trigger?: string; limit?: number } = {}) =>
     request<Run[]>(`/runs${query(params)}`),
   getRun: (id: string) => request<RunDetail>(`/runs/${id}`),
   getBatch: (id: string) => request<Batch>(`/batches/${id}`),
@@ -140,4 +142,13 @@ export const api = {
     }),
   deleteDocument: (kbId: string, docId: string) =>
     request<void>(`/knowledge-bases/${kbId}/documents/${docId}`, { method: "DELETE" }),
+
+  listSchedules: () => request<Schedule[]>("/schedules"),
+  pauseSchedule: (flowId: string) => request<{ paused: boolean }>(`/schedules/${flowId}/pause`, { method: "POST" }),
+  resumeSchedule: (flowId: string) => request<{ paused: boolean }>(`/schedules/${flowId}/resume`, { method: "POST" }),
+  runScheduleNow: (flowId: string) =>
+    request<{ batch_id: string | null; run_ids: string[] }>(`/schedules/${flowId}/run-now`, { method: "POST" }),
+  getInbox: (flowId: string) => request<Inbox>(`/flows/${flowId}/inbox`),
+  uploadInbox: (flowId: string, files: File[]) =>
+    request<Inbox>(`/flows/${flowId}/inbox`, { method: "POST", body: filesForm(files) }),
 };
