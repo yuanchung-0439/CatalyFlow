@@ -33,7 +33,8 @@ Queue = Annotated[JobQueue, Depends(get_queue)]
 logger = logging.getLogger(__name__)
 
 SUPPORTED_TEXT = "、".join(SUPPORTED_EXTENSIONS)
-TERMINAL_STATUSES = {"done", "failed"}
+# 這些狀態下不會再有事件：結束的執行，以及等待審核（核准後重新訂閱）
+TERMINAL_STATUSES = persist.TERMINAL_RUNS | {"awaiting_approval"}
 
 
 class StepOut(BaseModel):

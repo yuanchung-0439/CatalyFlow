@@ -284,3 +284,18 @@ async def test_text_input_is_purged_when_enqueue_fails(client, queue, monkeypatc
         run = (await session.scalars(select(Run))).one()
     assert run.status == "failed"
     assert await rawstore.get_input(run.id) is None
+
+
+@pytest.mark.parametrize("status", ["blocked", "rejected", "awaiting_approval"])
+async def test_events_stream_ends_for_every_stopping_status(client, db, status):
+    flow_id = await create_flow(client, echo_spec())
+    run_id = (await client.post(f"/api/flows/{flow_id}/runs", json={"text": "hi"})).json()[
+        "run_ids"
+    ][0]
+    async with db() as session:
+        await persist.mark_run(session, uuid.UUID(run_id), status, "停在這裡")
+        await session.commit()
+    response = await asyncio.wait_for(client.get(f"/api/runs/{run_id}/events"), timeout=5)
+    events = [json.loads(line[6:]) for line in response.text.splitlines()
+              if line.startswith("data: ")]
+    assert events[-1]["type"] == "run_end" and events[-1]["status"] == status
