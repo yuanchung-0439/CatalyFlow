@@ -4,6 +4,7 @@ import uuid
 from pathlib import Path
 
 import pytest
+from sqlalchemy import select
 
 from catalyflow.api import runs
 from catalyflow.db.models import Run
@@ -266,3 +267,20 @@ async def test_file_schedule_flow_rejects_text_runs(client, queue):
     flow_id = await create_flow(client, spec)
     response = await client.post(f"/api/flows/{flow_id}/runs", json={"text": "你好"})
     assert response.status_code == 400 and "上傳檔案" in response.json()["detail"]
+
+
+async def test_text_input_is_purged_when_enqueue_fails(client, queue, monkeypatch, db):
+    from catalyflow.runner import rawstore
+
+    flow_id = await create_flow(client, echo_spec())
+
+    async def broken(*args, **kwargs):
+        raise ConnectionError("Redis unavailable")
+
+    monkeypatch.setattr(queue, "enqueue", broken)
+    response = await client.post(f"/api/flows/{flow_id}/runs", json={"text": "A123456789"})
+    assert response.status_code == 503
+    async with db() as session:
+        run = (await session.scalars(select(Run))).one()
+    assert run.status == "failed"
+    assert await rawstore.get_input(run.id) is None

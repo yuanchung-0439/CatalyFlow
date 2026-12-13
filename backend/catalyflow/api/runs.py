@@ -210,8 +210,14 @@ async def start_runs(
         except Exception as exc:
             logger.exception("無法將執行 %s 排入佇列", run.id)
             error = "無法排入執行佇列，請確認 Redis 正在執行後重新執行。"
-            await persist.fail_queued_runs(session, [r.id for r in runs[index:]], error)
+            remaining = runs[index:]
+            await persist.fail_queued_runs(session, [r.id for r in remaining], error)
             await session.commit()
+            for item in remaining:  # 不會執行了，暫存的原文立刻刪除，不等到期
+                try:
+                    await rawstore.purge(item.id)
+                except Exception:
+                    logger.warning("無法刪除執行 %s 暫存的原文", item.id)
             raise HTTPException(503, error) from exc
     return {"batch_id": batch_id, "run_ids": [str(r.id) for r in runs]}
 
