@@ -1,11 +1,13 @@
 """執行內容寫入資料庫的唯一入口：寫入前一律遮罩個資（設計文件 9.4）。"""
 
 import uuid
+from datetime import timedelta
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from catalyflow.db.models import Run, RunOutput, RunStep, utcnow
+from catalyflow.config import get_settings
+from catalyflow.db.models import Approval, Run, RunOutput, RunStep, utcnow
 from catalyflow.runner.events import FINISHED_STEPS, StepEvent, StepStatus
 from catalyflow.safety.pii import mask_optional, mask_pii
 
@@ -90,7 +92,7 @@ async def mark_run(
     if run is None:
         return None
     run.status = status
-    if status == "running":
+    if status == "running" and run.started_at is None:  # 核准後續跑不改開始時間
         run.started_at = utcnow()
     terminal = status in TERMINAL_RUNS
     if terminal:
@@ -115,6 +117,95 @@ async def mark_skipped(
     ]
 
 
+APPROVAL_STATUS_LABELS = {
+    "pending": "待審核",
+    "approved": "已核准",
+    "rejected": "已退回",
+    "cancelled": "已取消",
+    "expired": "已過期",
+}
+
+
+def create_approval(
+    session: AsyncSession,
+    run_id: uuid.UUID,
+    block_id: str,
+    content: str,
+    confidence: int | None,
+    instructions: str,
+) -> Approval:
+    """建立待審核項目；content 一律遮罩後才寫入。"""
+    now = utcnow()
+    approval = Approval(
+        run_id=run_id,
+        block_id=block_id,
+        status="pending",
+        content=mask_pii(content),
+        confidence=confidence,
+        instructions=instructions,
+        edited=False,
+        created_at=now,
+        expires_at=now + timedelta(hours=get_settings().approval_ttl_hours),
+    )
+    session.add(approval)
+    return approval
+
+
+async def decide_approval(
+    session: AsyncSession,
+    approval_id: uuid.UUID,
+    status: str,
+    *,
+    note: str | None = None,
+    edited: bool = False,
+) -> Approval:
+    approval = await session.get(Approval, approval_id)
+    assert approval is not None
+    approval.status = status
+    approval.note = mask_optional(note)
+    approval.edited = edited
+    approval.decided_at = utcnow()
+    await session.flush()
+    return approval
+
+
+async def mark_resumed(session: AsyncSession, run_id: uuid.UUID, block_id: str) -> None:
+    """核准後的續跑結束（不論停在下一個審核或跑完）。"""
+    await session.execute(
+        update(Approval)
+        .where(Approval.run_id == run_id, Approval.block_id == block_id)
+        .values(resumed_at=utcnow())
+    )
+
+
+async def cancel_pending_approvals(session: AsyncSession, run_id: uuid.UUID) -> None:
+    """執行已結束時，其他還在等的審核一律取消。"""
+    await session.execute(
+        update(Approval)
+        .where(Approval.run_id == run_id, Approval.status == "pending")
+        .values(status="cancelled", decided_at=utcnow())
+    )
+
+
 async def pending_approvals(session: AsyncSession, run_id: uuid.UUID) -> int:
-    """這筆執行還在等人處理的審核數（人工審核功能加入前固定為 0）。"""
-    return 0
+    """這筆執行還在等人處理的審核數。"""
+    count = await session.scalar(
+        select(func.count())
+        .select_from(Approval)
+        .where(Approval.run_id == run_id, Approval.status == "pending")
+    )
+    return int(count or 0)
+
+
+async def queued_resumes(session: AsyncSession, run_id: uuid.UUID) -> int:
+    """已核准、但續跑還沒結束的審核數；有的話執行還不能結算。"""
+    count = await session.scalar(
+        select(func.count())
+        .select_from(Approval)
+        .where(
+            Approval.run_id == run_id,
+            Approval.status == "approved",
+            Approval.resumed_at.is_(None),
+        )
+    )
+    return int(count or 0)

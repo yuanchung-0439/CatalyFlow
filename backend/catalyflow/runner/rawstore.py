@@ -54,6 +54,17 @@ async def take_pending(
     return data["text"], data["originals"]
 
 
+async def peek_pending(
+    run_id: uuid.UUID, gate_id: str
+) -> tuple[str, dict[str, str]] | None:
+    """讀取暫存的原文與對照表，但不刪除。"""
+    value: str | None = await redis_client().get(pending_key(run_id, gate_id))
+    if value is None:
+        return None
+    data = json.loads(value)
+    return data["text"], data["originals"]
+
+
 async def has_pending(run_id: uuid.UUID, gate_id: str) -> bool:
     return bool(await redis_client().exists(pending_key(run_id, gate_id)))
 
