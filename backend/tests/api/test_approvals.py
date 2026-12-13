@@ -265,3 +265,19 @@ async def test_failed_branch_cancels_other_pending_approvals(client, queue, db, 
 async def test_unknown_approval_is_404(client):
     response = await client.post(f"/api/approvals/{uuid.uuid4()}/approve", json={})
     assert response.status_code == 404
+
+
+async def test_test_runs_pass_approval_gates_without_review(client, queue, db, scores):
+    """版本比較的測試執行不能停在人工審核，否則比較永遠不會結束。"""
+    run_id = await create_file_run(client, approval_spec(mode="always"))
+    async with db() as session:
+        run = await session.get(Run, run_id)
+        run.trigger = "test"
+        await session.commit()
+    runner = FakeRunner({1: SegmentResult(outputs={"o2": "o2 輸出"}, handoffs={"ap": ANSWER})})
+    await execute_run(run_id, runner=runner, publish=Published())
+    run, steps, approvals = await state(db, run_id)
+    assert run.status == "done" and approvals == []
+    assert steps["ap"].output_preview == "測試執行，不送審"
+    assert runner.calls[-1][1] == ANSWER
+    assert scores[1] == []  # 不需要評分
