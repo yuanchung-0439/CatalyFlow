@@ -7,6 +7,7 @@ import type {
   FlowVersion,
   KnowledgeBase,
   OllamaStatus,
+  PromotionCheck,
   Run,
   RunDetail,
   RunEvent,
@@ -42,6 +43,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     const message =
       (issues && issues.map((i) => i.message).join(" ")) ||
       (typeof body?.detail === "string" ? body.detail : null) ||
+      (typeof body?.detail?.message === "string" ? body.detail.message : null) ||
       `服務回應錯誤（HTTP ${response.status}）。`;
     throw new ApiError(response.status, message, issues);
   }
@@ -80,6 +82,14 @@ export const api = {
   validateFlow: (id: string, spec?: FlowSpec) =>
     request<{ issues: ValidationIssue[] }>(`/flows/${id}/validate`, json("POST", { spec })),
   flowStats: (id: string) => request<FlowStats>(`/flows/${id}/stats`),
+  promotionCheck: (id: string, version: number) =>
+    request<PromotionCheck>(`/flows/${id}/versions/${version}/promotion-check`),
+  /** forceReason：只有檢查結果是退步時才能附理由強制上線。 */
+  promote: (id: string, version: number, forceReason?: string) =>
+    request<{ live_version: number }>(
+      `/flows/${id}/versions/${version}/promote`,
+      json("POST", forceReason ? { force_reason: forceReason } : {}),
+    ),
   exportFlowUrl: (id: string, version?: number) => `/api/flows/${id}/export${query({ version })}`,
 
   /** version：要執行的版本（編輯器畫面上的版本）；不指定時用最新版。 */

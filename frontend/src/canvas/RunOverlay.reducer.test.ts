@@ -32,3 +32,29 @@ describe("applyRunEvent", () => {
     expect(late.steps.out.status).toBe("skipped");
   });
 });
+
+describe("第二階段的狀態", () => {
+  const three = { status: "running" as const, error: null, steps: initialSteps(["in", "ap", "out"]) };
+
+  it("審核積木進入等待審核時，其他積木狀態不變", () => {
+    let next = applyRunEvent(three, { block_id: "in", status: "done", output_preview: "hi", error: null, elapsed_ms: 3 });
+    next = applyRunEvent(next, { block_id: "ap", status: "awaiting_approval", output_preview: null, error: null, elapsed_ms: null });
+    next = applyRunEvent(next, { type: "run_end", status: "awaiting_approval", error: null });
+    expect(next.status).toBe("awaiting_approval");
+    expect(next.steps.ap.status).toBe("awaiting_approval");
+    expect(next.steps.in.status).toBe("done");
+    expect(next.steps.out.status).toBe("pending");
+  });
+
+  it.each(["awaiting_approval", "rejected", "blocked"] as const)("%s 視為串流結束，晚到的 snapshot 不改回執行中", (status) => {
+    const ended = applyRunEvent(three, { type: "run_end", status, error: "停下" });
+    const late = applyRunEvent(ended, { type: "snapshot", status: "running", error: null, steps: [] });
+    expect(late.status).toBe(status);
+  });
+
+  it("已攔下或已退回的積木不會被晚到的 running 改回去", () => {
+    const blocked = applyRunEvent(three, { block_id: "ap", status: "blocked", output_preview: null, error: "疑似提示注入", elapsed_ms: null });
+    const late = applyRunEvent(blocked, { block_id: "ap", status: "running", output_preview: null, error: null, elapsed_ms: null });
+    expect(late.steps.ap.status).toBe("blocked");
+  });
+});

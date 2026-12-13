@@ -9,7 +9,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { ApiError, api } from "../api/client";
-import type { Batch, BlockType, KnowledgeBase, ValidationIssue } from "../api/types";
+import type { Batch, BlockType, KnowledgeBase, StepStatus, ValidationIssue } from "../api/types";
 import { BLOCKS } from "../canvas/blockTypes";
 import { Canvas } from "../canvas/Canvas";
 import { type BlockNode, canvasFromSpec, newBlockId, removeBlock, specFromCanvas } from "../canvas/convert";
@@ -18,8 +18,19 @@ import { Palette } from "../canvas/Palette";
 import { toRunStep, useRunProgress } from "../canvas/RunOverlay";
 import { SettingsPanel } from "../canvas/SettingsPanel";
 import { createDirtyTracker, guardLeave, setUnsavedChanges } from "../unsaved";
+import { PromoteDialog } from "../components/PromoteDialog";
 import { RunDialog } from "../components/RunDialog";
 import { StatusBadge } from "../components/StatusBadge";
+
+const PROGRESS_CLASS: Partial<Record<StepStatus, string>> = {
+  done: "done",
+  running: "run",
+  failed: "fail",
+  skipped: "skip",
+  awaiting_approval: "review",
+  rejected: "fail",
+  blocked: "fail",
+};
 
 function withIssues(nodes: BlockNode[], issues: ValidationIssue[]): BlockNode[] {
   return nodes.map((node) => {
@@ -67,6 +78,8 @@ function Editor({ flowId }: { flowId: string }) {
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
   const [name, setName] = useState("");
   const [version, setVersion] = useState(0);
+  const [liveVersion, setLiveVersion] = useState<number | null>(null);
+  const [promoting, setPromoting] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [dirty, setDirty] = useState(false);
@@ -104,6 +117,7 @@ function Editor({ flowId }: { flowId: string }) {
         setEdges(canvas.edges);
         setName(detail.name);
         setVersion(detail.version);
+        setLiveVersion(detail.live_version);
         setLoaded(true);
       })
       .catch((e) => setLoadError(e instanceof ApiError ? e.message : "無法載入這個流程。"));
@@ -137,7 +151,9 @@ function Editor({ flowId }: { flowId: string }) {
     () => displayNodes.find((n) => n.id === selectedId) ?? null,
     [displayNodes, selectedId],
   );
-  const inputKind = nodes.find((n) => n.data.blockType === "input")?.data.settings.kind === "file" ? "file" : "text";
+  // 排程觸發的流程也能手動執行：輸入類型照排程積木（收件匣檔案 → 上傳檔案）
+  const start = nodes.find((n) => n.data.blockType === "input" || n.data.blockType === "schedule");
+  const inputKind = start?.data.settings.kind === "file" ? "file" : "text";
 
   function openRun() {
     if (dirty) return notify("請先儲存，執行的是已儲存的版本。");
@@ -219,6 +235,11 @@ function Editor({ flowId }: { flowId: string }) {
     }
   }
 
+  function openPromote() {
+    if (dirty) return notify("請先儲存，設為上線版的是已儲存的版本。");
+    setPromoting(true);
+  }
+
   function exportFlow() {
     if (dirty) return notify("請先儲存，匯出的是已儲存的版本。");
     window.location.href = api.exportFlowUrl(flowId, version);
@@ -253,6 +274,9 @@ function Editor({ flowId }: { flowId: string }) {
               value={name}
               onChange={(e) => (setName(e.target.value), markDirty())}
             />
+            {liveVersion !== null && (
+              <span className="chip live-version" title="排程與 Webhook 只執行上線版">上線版 v{liveVersion}</span>
+            )}
             <span className={dirty ? "dirty" : undefined}>
               {loaded ? (dirty ? "有未儲存的變更" : `第 ${version} 版，已儲存`) : "載入中…"}
             </span>
@@ -261,6 +285,11 @@ function Editor({ flowId }: { flowId: string }) {
           <button className="btn" type="button" onClick={exportFlow} disabled={!loaded}>匯出到 Langflow</button>
           <button className="btn" type="button" onClick={save} disabled={!loaded || saving}>
             {saving ? "儲存中…" : "儲存"}
+          </button>
+          <button className="btn" type="button" onClick={openPromote}
+            disabled={!loaded || (!dirty && version === liveVersion)}
+            title={version === liveVersion && !dirty ? `第 ${version} 版已經是上線版` : undefined}>
+            設為上線版
           </button>
           <button className="btn primary" type="button" onClick={openRun} disabled={!loaded}>執行</button>
         </div>
@@ -314,7 +343,7 @@ function Editor({ flowId }: { flowId: string }) {
             <div className="progress" aria-label="積木進度">
               {executionOrder(specFromCanvas(nodes, edges)).map((id) => {
                 const status = progress.steps[id]?.status;
-                return <i key={id} className={status === "done" ? "done" : status === "running" ? "run" : status === "failed" ? "fail" : status === "skipped" ? "skip" : ""} />;
+                return <i key={id} className={status ? PROGRESS_CLASS[status] ?? "" : ""} />;
               })}
             </div>
             {activeRun.runIds.length > 1 ? (
@@ -347,6 +376,19 @@ function Editor({ flowId }: { flowId: string }) {
         )}
       </div>
       {dialogOpen && <RunDialog kind={inputKind} onSubmit={startRun} onClose={() => setDialogOpen(false)} />}
+      {promoting && (
+        <PromoteDialog
+          flowId={flowId}
+          version={version}
+          liveVersion={liveVersion}
+          onClose={() => setPromoting(false)}
+          onPromoted={(promoted) => {
+            setLiveVersion(promoted);
+            setPromoting(false);
+            notify(`第 ${promoted} 版已設為上線版。`);
+          }}
+        />
+      )}
     </section>
   );
 }

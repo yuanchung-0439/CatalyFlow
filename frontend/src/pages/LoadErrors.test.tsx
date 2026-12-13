@@ -16,6 +16,7 @@ function flow(id: string, name: string, blocks: number): FlowSummary {
     updated_at: "2026-12-08T00:00:00Z",
     block_types: Array(blocks).fill("agent"),
     last_run: null,
+    live_version: 1,
   };
 }
 

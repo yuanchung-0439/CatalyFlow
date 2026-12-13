@@ -53,6 +53,7 @@ export interface FlowSummary {
   updated_at: string;
   block_types: BlockType[];
   last_run: LastRun | null;
+  live_version: number | null;
 }
 
 export interface Template {
@@ -69,6 +70,7 @@ export interface FlowDetail {
   created_at: string;
   updated_at: string;
   spec: FlowSpec;
+  live_version: number | null;
 }
 
 /** 同一個流程在 CatalyFlow 與編譯後 Langflow 的規模比較（由後端實際編譯算出）。 */
@@ -83,11 +85,37 @@ export interface FlowVersion {
   id: string;
   number: number;
   created_at: string;
+  live: boolean;
+  promotion: { created_at: string; forced: boolean; reason: string | null } | null;
 }
 
-export type RunStatus = "queued" | "running" | "done" | "failed";
+/** 設為上線版前的檢查（設計文件 9.3）：只有 regression 可以附理由強制上線。 */
+export interface PromotionCheck {
+  allowed: boolean;
+  code: "ok" | "first_version" | "no_test_sets" | "needs_comparison" | "incomplete" | "regression";
+  message: string;
+  comparison_id: string | null;
+  test_set_id: string | null;
+}
+
+export type RunStatus =
+  | "queued"
+  | "running"
+  | "done"
+  | "failed"
+  | "awaiting_approval"
+  | "rejected"
+  | "blocked";
 /** skipped：執行成功結束時沒有走到的積木，例如條件分支沒走的路線。 */
-export type StepStatus = "pending" | "running" | "done" | "failed" | "skipped";
+export type StepStatus =
+  | "pending"
+  | "running"
+  | "done"
+  | "failed"
+  | "skipped"
+  | "awaiting_approval"
+  | "rejected"
+  | "blocked";
 
 export interface RunStep {
   block_id: string;
