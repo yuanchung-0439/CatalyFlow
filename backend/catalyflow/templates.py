@@ -13,7 +13,8 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from catalyflow.config import get_settings
-from catalyflow.db.models import Flow, FlowVersion, KbDocument, KnowledgeBase
+from catalyflow.db.models import Flow, KbDocument, KnowledgeBase
+from catalyflow.db.queries import new_flow_version
 from catalyflow.db.session import session_factory
 from catalyflow.flowspec.model import BlockType, FlowSpec
 from catalyflow.kb import ingest
@@ -145,7 +146,7 @@ async def import_templates(
             )
             if flow_id is None:
                 continue
-            first = FlowVersion(flow_id=flow_id, number=1, spec=checked.model_dump(mode="json"))
+            first = new_flow_version(flow_id, 1, checked)
             session.add(first)
             await session.flush()
             flow = await session.get(Flow, flow_id)

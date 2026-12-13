@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import asyncio
 import json
 import logging
@@ -10,7 +12,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
-from sqlalchemy import func, select
+from sqlalchemy import Select, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.datastructures import UploadFile
 
@@ -23,13 +25,13 @@ from catalyflow.flowspec.model import FlowSpec
 from catalyflow.queue import JobQueue, get_queue
 from catalyflow.runner import persist, rawstore
 from catalyflow.runner.pipeline import channel, redis_client
+from catalyflow.uploads import SUPPORTED_EXTENSIONS, supported_filename
 
 router = APIRouter(tags=["runs"])
 Session = Annotated[AsyncSession, Depends(get_session)]
 Queue = Annotated[JobQueue, Depends(get_queue)]
 logger = logging.getLogger(__name__)
 
-SUPPORTED_EXTENSIONS = (".pdf", ".docx", ".pptx", ".xlsx", ".md", ".txt", ".png", ".jpg", ".jpeg")
 SUPPORTED_TEXT = "、".join(SUPPORTED_EXTENSIONS)
 TERMINAL_STATUSES = {"done", "failed"}
 
@@ -54,6 +56,7 @@ class RunSummary(BaseModel):
     version: int
     batch_id: uuid.UUID | None
     trigger: str
+    attempt: int
     status: str
     input_kind: str
     input_name: str
@@ -84,6 +87,7 @@ def summary(run: Run, flow: Flow, version: FlowVersion) -> RunSummary:
         version=version.number,
         batch_id=run.batch_id,
         trigger=run.trigger,
+        attempt=run.attempt,
         status=run.status,
         input_kind=run.input_kind,
         input_name=input_name(run),
@@ -102,7 +106,7 @@ def start_kind(spec: FlowSpec) -> str:
 def check_upload(upload: UploadFile, size: int) -> str:
     name = upload.filename or "未命名檔案"
     limit = get_settings().max_upload_mb
-    if not name.lower().endswith(SUPPORTED_EXTENSIONS):
+    if not supported_filename(name):
         raise HTTPException(400, f"不支援「{name}」這種檔案。支援的格式：{SUPPORTED_TEXT}。")
     if size == 0:
         raise HTTPException(400, f"「{name}」是空檔案（0 位元組）。支援的格式：{SUPPORTED_TEXT}。")
@@ -209,7 +213,7 @@ async def start_runs(
     return {"batch_id": batch_id, "run_ids": [str(r.id) for r in runs]}
 
 
-def run_query() -> Any:
+def run_query() -> Select[Run, Flow, FlowVersion]:
     return (
         select(Run, Flow, FlowVersion)
         .join(FlowVersion, FlowVersion.id == Run.flow_version_id)
@@ -223,12 +227,15 @@ async def list_runs(
     flow_id: uuid.UUID | None = None,
     status: str | None = None,
     limit: int = 50,
+    trigger: str | None = None,
 ) -> list[RunSummary]:
     query = run_query().order_by(Run.created_at.desc()).limit(min(max(limit, 1), 500))
     if flow_id is not None:
         query = query.where(Flow.id == flow_id)
     if status:
         query = query.where(Run.status == status)
+    if trigger:
+        query = query.where(Run.trigger == trigger)
     rows = await session.execute(query)
     return [summary(run, flow, version) for run, flow, version in rows.all()]
 

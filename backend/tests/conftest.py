@@ -54,6 +54,14 @@ def queue():
 
 
 @pytest.fixture
+def scheduler_queue(queue, monkeypatch):
+    from catalyflow import scheduler
+
+    monkeypatch.setattr(scheduler, "get_queue", lambda: queue)
+    return queue
+
+
+@pytest.fixture
 async def client(db, queue):
     from catalyflow.queue import get_queue
 

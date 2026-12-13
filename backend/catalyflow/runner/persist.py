@@ -1,7 +1,7 @@
 """執行內容寫入資料庫的唯一入口：寫入前一律遮罩個資（設計文件 9.4）。"""
 
 import uuid
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
 from sqlalchemy import func, select, update
@@ -33,12 +33,14 @@ def create_run(
     batch_id: uuid.UUID | None = None,
     run_id: uuid.UUID | None = None,
     trigger: str = "manual",
+    now: datetime | None = None,
 ) -> Run:
     run = Run(
         id=run_id or uuid.uuid4(),
         flow_version_id=flow_version_id,
         batch_id=batch_id,
         trigger=trigger,
+        created_at=now if now is not None else utcnow(),
         input_kind=input_kind,
         input_ref=mask_pii(input_ref) if input_kind == "text" else input_ref,
     )
@@ -88,11 +90,13 @@ async def record_run_result(
     await session.flush()
 
 
-async def fail_queued_runs(session: AsyncSession, run_ids: list[uuid.UUID], error: str) -> None:
+async def fail_queued_runs(
+    session: AsyncSession, run_ids: list[uuid.UUID], error: str, *, now: datetime | None = None
+) -> None:
     await session.execute(
         update(Run)
         .where(Run.id.in_(run_ids), Run.status == "queued")
-        .values(status="failed", error=mask_pii(error), finished_at=utcnow())
+        .values(status="failed", error=mask_pii(error), finished_at=now if now else utcnow())
     )
 
 

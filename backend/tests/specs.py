@@ -29,6 +29,14 @@ def echo_spec():
     }
 
 
+def schedule_spec(kind="text", cron="*/5 * * * *", **settings):
+    spec = echo_spec() if kind == "text" else doc_spec()
+    if kind == "text":
+        settings.setdefault("text", "上線版固定輸入")
+    spec["blocks"][0] = block("in", "schedule", kind=kind, cron=cron, **settings)
+    return spec
+
+
 def doc_spec():
     return {
         "format_version": 1,

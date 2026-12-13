@@ -2,6 +2,7 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
+import sqlalchemy as sa
 from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
@@ -67,11 +68,14 @@ class Batch(Base):
 
 class Run(Base):
     __tablename__ = "runs"
+    __table_args__ = (UniqueConstraint("retry_of", "attempt", name="uq_runs_retry_attempt"),)
 
     id: Mapped[uuid.UUID] = uuid_pk()
     flow_version_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("flow_versions.id"), index=True)
     batch_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("batches.id"), index=True)
     trigger: Mapped[str] = mapped_column(String(20), default="manual")
+    attempt: Mapped[int] = mapped_column(Integer, default=1, server_default=sa.text("1"))
+    retry_of: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("runs.id"))
     status: Mapped[str] = mapped_column(String(20), default="queued", index=True)
     input_kind: Mapped[str] = mapped_column(String(10))
     input_ref: Mapped[str] = mapped_column(Text)
@@ -79,6 +83,15 @@ class Run(Base):
     created_at: Mapped[datetime] = timestamp()
     started_at: Mapped[datetime | None] = timestamp(nullable=True)
     finished_at: Mapped[datetime | None] = timestamp(nullable=True)
+
+
+class ScheduleState(Base):
+    __tablename__ = "schedule_states"
+
+    flow_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("flows.id"), primary_key=True)
+    paused: Mapped[bool] = mapped_column(Boolean, default=False)
+    last_fired_at: Mapped[datetime | None] = timestamp(nullable=True)
+    updated_at: Mapped[datetime] = timestamp()
 
 
 class RunStep(Base):

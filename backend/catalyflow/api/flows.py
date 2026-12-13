@@ -22,9 +22,11 @@ from catalyflow.db.queries import (
     get_version,
     knowledge_base_collections,
     latest_version_number,
+    new_flow_version,
 )
 from catalyflow.db.session import get_session
 from catalyflow.flowspec.model import BlockType, FlowSpec, ValidationIssue
+from catalyflow.flowspec.schedule import editable_spec
 from catalyflow.flowspec.validate import block_label, validate_flow
 from catalyflow.promotion import PromotionCheck, latest_promotions, promotion_check, set_live
 
@@ -138,6 +140,13 @@ async def checked_spec(session: AsyncSession, raw: dict[str, Any]) -> FlowSpec:
     return spec
 
 
+def prepare_version(flow_id: uuid.UUID, number: int, spec: FlowSpec) -> FlowVersion:
+    try:
+        return new_flow_version(flow_id, number, spec)
+    except OSError as exc:
+        raise HTTPException(503, "無法儲存排程文字，請確認資料目錄可寫入後再儲存。") from exc
+
+
 async def require_flow(
     session: AsyncSession, flow_id: uuid.UUID, *, for_update: bool = False
 ) -> Flow:
@@ -162,7 +171,7 @@ async def create_flow(body: FlowCreate, session: Session) -> dict[str, Any]:
     flow = Flow(name=body.name.strip() or "未命名流程")
     session.add(flow)
     await session.flush()
-    first = FlowVersion(flow_id=flow.id, number=1, spec=spec.model_dump(mode="json"))
+    first = prepare_version(flow.id, 1, spec)
     session.add(first)
     await session.flush()
     await set_live(session, flow, first)
@@ -242,13 +251,17 @@ async def get_flow_stats(
 async def get_flow(flow_id: uuid.UUID, session: Session, version: int | None = None) -> FlowDetail:
     flow = await require_flow(session, flow_id)
     found = await require_version(session, flow_id, version)
+    try:
+        spec = editable_spec(found.id, found.spec)
+    except OSError as exc:
+        raise HTTPException(503, "無法讀取這個版本的排程文字，請確認共用資料目錄。") from exc
     return FlowDetail(
         id=flow.id,
         name=flow.name,
         version=found.number,
         created_at=flow.created_at,
         updated_at=flow.updated_at,
-        spec=found.spec,
+        spec=spec,
         live_version=await live_number(session, flow),
     )
 
@@ -263,7 +276,7 @@ async def update_flow(flow_id: uuid.UUID, body: FlowUpdate, session: Session) ->
         )
     spec = await checked_spec(session, body.spec)
     number = latest + 1
-    session.add(FlowVersion(flow_id=flow.id, number=number, spec=spec.model_dump(mode="json")))
+    session.add(prepare_version(flow.id, number, spec))
     if body.name and body.name.strip():
         flow.name = body.name.strip()
     flow.updated_at = utcnow()
