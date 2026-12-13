@@ -163,7 +163,6 @@ async def approve(
         restored = restore_pii(body.content, originals)
         await rawstore.put_pending(run_id, block_id, restored, originals)
     await persist.decide_approval(session, approval_id, "approved", note=body.note, edited=edited)
-    await audit_decision(session, approval, "approved", body.note)
     await session.commit()
     try:
         await queue.enqueue("resume_run", str(run_id), block_id)
@@ -174,6 +173,9 @@ async def approve(
         await persist.decide_approval(session, approval_id, "pending")
         await session.commit()
         raise HTTPException(503, "無法排入執行佇列，請確認 Redis 正在執行後再核准一次。") from exc
+    # 續跑排入後才記錄核准；排入失敗時審核回到待審，不留下沒有生效的核准紀錄
+    await audit_decision(session, approval, "approved", body.note)
+    await session.commit()
     return await get_approval(approval_id, session)
 
 

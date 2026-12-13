@@ -354,6 +354,22 @@ async def test_rejection_during_another_resume_is_not_overwritten(client, queue,
     assert run.status == "rejected"
 
 
+async def test_failed_enqueue_leaves_no_approval_audit(client, queue, db, scores, monkeypatch):
+    run_id, _ = await paused_run(client)
+    _, _, [approval] = await state(db, run_id)
+
+    async def broken(*args, **kwargs):
+        raise ConnectionError("redis down")
+
+    monkeypatch.setattr(queue, "enqueue", broken)
+    response = await client.post(f"/api/approvals/{approval.id}/approve", json={})
+    assert response.status_code == 503
+    async with db() as session:
+        decisions = (await session.scalars(
+            select(AuditEvent).where(AuditEvent.kind == "approval_decision"))).all()
+    assert decisions == []
+
+
 async def test_finished_run_creates_no_new_approval(client, queue, db, scores):
     from catalyflow.flowspec.model import FlowSpec
     from catalyflow.runner.boundaries import handle_boundary
