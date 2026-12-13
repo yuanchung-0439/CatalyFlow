@@ -37,3 +37,40 @@ def doc_spec():
                    block("out", "output")],
         "links": [link("in", "dp"), link("dp", "ag"), link("ag", "out")],
     }
+
+
+def branch_approval_spec():
+    """文件解析後分兩路，只有 a1 那一路接人工審核。"""
+    return {
+        "format_version": 1,
+        "blocks": [block("in", "input", kind="file"), block("dp", "doc_parse"),
+                   block("a1", "agent", instructions="摘要", model="qwen3:4b-instruct"),
+                   block("ap", "approval"), block("o1", "output"),
+                   block("a2", "agent", instructions="分類", model="qwen3:4b-instruct"),
+                   block("o2", "output")],
+        "links": [link("in", "dp"), link("dp", "a1"), link("a1", "ap"), link("ap", "o1"),
+                  link("dp", "a2"), link("a2", "o2")],
+    }
+
+
+def condition_gate_spec():
+    """條件為否時才經過人工審核。"""
+    return {
+        "format_version": 1,
+        "blocks": [block("in", "input", kind="text"),
+                   block("c", "condition", mode="contains", value="合約"),
+                   block("ap", "approval"), block("o1", "output"), block("o2", "output")],
+        "links": [link("in", "c"), link("c", "ap", source_port="false"), link("ap", "o1"),
+                  link("c", "o2", source_port="true")],
+    }
+
+
+def parse_then_safety_spec():
+    return {
+        "format_version": 1,
+        "blocks": [block("in", "input", kind="file"), block("dp", "doc_parse"),
+                   block("sf", "safety"),
+                   block("ag", "agent", instructions="摘要", model="qwen3:4b-instruct"),
+                   block("out", "output")],
+        "links": [link("in", "dp"), link("dp", "sf"), link("sf", "ag"), link("ag", "out")],
+    }

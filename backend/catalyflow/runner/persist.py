@@ -6,9 +6,10 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from catalyflow.db.models import Run, RunOutput, RunStep, utcnow
-from catalyflow.runner.events import StepEvent
+from catalyflow.runner.events import FINISHED_STEPS, StepEvent, StepStatus
 
 PREVIEW_LIMIT = 2000
+TERMINAL_RUNS = {"done", "failed", "rejected", "blocked"}
 
 
 def create_run(
@@ -88,11 +89,29 @@ async def mark_run(
     run.status = status
     if status == "running":
         run.started_at = utcnow()
-    terminal = status in {"done", "failed"}
+    terminal = status in TERMINAL_RUNS
     if terminal:
         run.finished_at = utcnow()
         run.error = error
     await session.flush()
-    if terminal:
+    if terminal or status == "awaiting_approval":  # 等待審核時也結束即時串流，核准後重新訂閱
         return {"type": "run_end", "status": run.status, "error": run.error}
     return None
+
+
+async def mark_skipped(
+    session: AsyncSession, run_id: uuid.UUID, block_ids: list[str]
+) -> list[dict[str, str | int | None]]:
+    """把還沒有結束狀態的積木標為「未經過」，回傳要推送的事件。"""
+    steps = await session.scalars(select(RunStep).where(RunStep.run_id == run_id))
+    finished = {s.block_id for s in steps if s.status in FINISHED_STEPS}
+    return [
+        await record_step(session, run_id, StepEvent(block_id, StepStatus.SKIPPED))
+        for block_id in block_ids
+        if block_id not in finished
+    ]
+
+
+async def pending_approvals(session: AsyncSession, run_id: uuid.UUID) -> int:
+    """這筆執行還在等人處理的審核數（人工審核功能加入前固定為 0）。"""
+    return 0

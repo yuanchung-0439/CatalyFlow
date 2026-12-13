@@ -7,7 +7,15 @@ class StepStatus(StrEnum):
     RUNNING = "running"
     DONE = "done"
     FAILED = "failed"
-    SKIPPED = "skipped"  # 執行成功結束時沒有走到的積木（例如條件分支沒走的路線）
+    SKIPPED = "skipped"  # 執行結束時沒有走到的積木（例如條件分支沒走的路線）
+    AWAITING = "awaiting_approval"
+    REJECTED = "rejected"
+    BLOCKED = "blocked"
+
+
+FINISHED_STEPS = {
+    StepStatus.DONE, StepStatus.FAILED, StepStatus.SKIPPED, StepStatus.REJECTED, StepStatus.BLOCKED
+}
 
 
 @dataclass

@@ -10,12 +10,20 @@ from redis.exceptions import ConnectionError as RedisConnectionError
 from sqlalchemy import select
 
 from catalyflow.db.models import Run, RunOutput, RunStep
-from catalyflow.runner import persist, pipeline
+from catalyflow.runner import boundaries, persist, pipeline
+from catalyflow.runner.boundaries import BoundaryOutcome
 from catalyflow.runner.events import StepEvent, StepStatus
 from catalyflow.runner.persist import PREVIEW_LIMIT, preview
-from catalyflow.runner.pipeline import execute_run
+from catalyflow.runner.pipeline import execute_run, resume_run
 from catalyflow.runner.segment_runner import SegmentResult
-from tests.specs import doc_spec, echo_spec, text_spec
+from tests.specs import (
+    branch_approval_spec,
+    condition_gate_spec,
+    doc_spec,
+    echo_spec,
+    parse_then_safety_spec,
+    text_spec,
+)
 
 REPO = Path(__file__).resolve().parents[3]
 
@@ -38,7 +46,8 @@ class FakeRunner:
             await on_event(StepEvent(block, StepStatus.RUNNING))
             await on_event(StepEvent(block, StepStatus.DONE, output=f"{block} 完成", elapsed_ms=5))
         return self.results.get(seg.index) or SegmentResult(
-            outputs={b: f"{b} 輸出" for b in seg.output_blocks}
+            outputs={b: f"{b} 輸出" for b in seg.output_blocks},
+            handoffs={e: f"交給 {e} 的內容" for e in seg.exits if e not in seg.passthrough},
         )
 
 
@@ -292,3 +301,117 @@ def test_only_persist_writes_run_content():
         ).stdout.split()
         assert set(found) <= {"backend/catalyflow/db/models.py",
                               "backend/catalyflow/runner/persist.py"}, found
+
+
+async def create_file_run(client, spec):
+    flow = (await client.post("/api/flows", json={"name": "f", "spec": spec})).json()
+    files = {"files": ("a.pdf", b"%PDF-1.4 x", "application/pdf")}
+    response = await client.post(f"/api/flows/{flow['id']}/runs", files=files)
+    assert response.status_code == 201, response.text
+    return uuid.UUID(response.json()["run_ids"][0])
+
+
+async def run_state(db, run_id):
+    async with db() as session:
+        run = await session.get(Run, run_id)
+        steps = (await session.scalars(select(RunStep).where(RunStep.run_id == run_id))).all()
+        outputs = (await session.scalars(select(RunOutput).where(RunOutput.run_id == run_id))).all()
+    return run, {s.block_id: s.status for s in steps}, {o.block_id: o.content for o in outputs}
+
+
+async def test_gate_on_a_branch_passes_upstream_text_to_its_segment(client, queue, db):
+    run_id = await create_file_run(client, branch_approval_spec())
+    answer = "a1 的完整回答。" * 3000
+    runner = FakeRunner({1: SegmentResult(outputs={"o2": "o2 輸出"}, handoffs={"ap": answer})})
+    await execute_run(run_id, runner=runner, publish=Published())
+    assert [call[0].index for call in runner.calls] == [0, 1, 2]
+    assert runner.calls[1][1] == "交給 dp 的內容"
+    assert runner.calls[2][1] == answer
+    run, steps, outputs = await run_state(db, run_id)
+    assert run.status == "done"
+    assert steps["ap"] == "done" and steps["o1"] == "done" and steps["o2"] == "done"
+    assert set(outputs) == {"o1", "o2"}
+
+
+async def test_gate_on_untaken_branch_is_skipped(client, queue, db):
+    _, run_id = await create_text_run(client, queue, spec=condition_gate_spec(), text="這是合約")
+    runner = FakeRunner({0: SegmentResult(outputs={"o2": "o2 輸出"})})
+    await execute_run(run_id, runner=runner, publish=Published())
+    assert len(runner.calls) == 1
+    run, steps, _ = await run_state(db, run_id)
+    assert run.status == "done"
+    assert steps["ap"] == "skipped" and steps["o1"] == "skipped"
+
+
+async def test_passthrough_gate_forwards_the_entry_text(client, queue, db):
+    run_id = await create_file_run(client, parse_then_safety_spec())
+    runner = FakeRunner({0: SegmentResult(handoffs={"dp": "解析出的文字"})})
+    await execute_run(run_id, runner=runner, publish=Published())
+    assert [call[0].index for call in runner.calls] == [0, 2]
+    assert runner.calls[1][1] == "解析出的文字"
+    run, steps, _ = await run_state(db, run_id)
+    assert run.status == "done" and steps["sf"] == "done"
+
+
+async def test_blocked_boundary_ends_run_without_running_other_branches(
+    client, queue, db, monkeypatch
+):
+    async def block_everything(run_id, block, text):
+        return BoundaryOutcome("block", reason="內容疑似提示注入，已攔下。")
+
+    monkeypatch.setattr(boundaries, "handle_boundary", block_everything)
+    run_id = await create_file_run(client, branch_approval_spec())
+    published = Published()
+    runner = FakeRunner()
+    await execute_run(run_id, runner=runner, publish=published)
+    assert len(runner.calls) == 1
+    run, steps, _ = await run_state(db, run_id)
+    assert run.status == "blocked" and run.error == "內容疑似提示注入，已攔下。"
+    assert steps["dp"] == "blocked" and steps["a1"] == "skipped"
+    assert published[-1] == {"type": "run_end", "status": "blocked",
+                             "error": "內容疑似提示注入，已攔下。"}
+
+
+async def test_blocked_text_input_never_reaches_the_runner(client, queue, db, monkeypatch):
+    async def block_input(run_id, text):
+        return BoundaryOutcome("block", reason="攔下")
+
+    monkeypatch.setattr(boundaries, "check_run_input", block_input)
+    _, run_id = await create_text_run(client, queue)
+    runner = FakeRunner()
+    await execute_run(run_id, runner=runner, publish=Published())
+    assert runner.calls == []
+    run, steps, _ = await run_state(db, run_id)
+    assert run.status == "blocked" and steps["in"] == "blocked"
+
+
+async def test_paused_gate_waits_and_resume_finishes_the_run(client, queue, db, monkeypatch):
+    pending = {"count": 0}
+
+    async def pause_approvals(run_id, block, text):
+        if block.type == "approval":
+            pending["count"] = 1
+            return BoundaryOutcome("pause")
+        return BoundaryOutcome("continue", text=text)
+
+    async def pending_approvals(session, run_id):
+        return pending["count"]
+
+    monkeypatch.setattr(boundaries, "handle_boundary", pause_approvals)
+    monkeypatch.setattr(persist, "pending_approvals", pending_approvals)
+    run_id = await create_file_run(client, branch_approval_spec())
+    published = Published()
+    runner = FakeRunner()
+    await execute_run(run_id, runner=runner, publish=published)
+    assert [call[0].index for call in runner.calls] == [0, 1]
+    run, steps, _ = await run_state(db, run_id)
+    assert run.status == "awaiting_approval" and run.finished_at is None
+    assert steps["ap"] == "awaiting_approval" and "o1" not in steps
+    assert published[-1] == {"type": "run_end", "status": "awaiting_approval", "error": None}
+
+    pending["count"] = 0
+    await resume_run(run_id, "ap", "核准後的文字", runner=runner, publish=Published())
+    assert runner.calls[-1][0].index == 2 and runner.calls[-1][1] == "核准後的文字"
+    run, steps, outputs = await run_state(db, run_id)
+    assert run.status == "done" and steps["ap"] == "done" and steps["o1"] == "done"
+    assert set(outputs) == {"o1", "o2"}

@@ -11,15 +11,17 @@ from redis.asyncio import Redis
 
 from catalyflow.compiler.compile import CompileError, compile_flow
 from catalyflow.compiler.expand import EMBEDDING_MODEL, JUDGE_MODEL
+from catalyflow.compiler.segment import GATES
 from catalyflow.config import get_settings
 from catalyflow.db.models import FlowVersion, Run
 from catalyflow.db.queries import compile_context
 from catalyflow.db.session import session_factory
+from catalyflow.flowspec.blocks import START_TYPES
 from catalyflow.flowspec.model import BlockType, FlowSpec
 from catalyflow.ollama import list_models, with_default_tag
-from catalyflow.runner import persist
+from catalyflow.runner import boundaries, persist
 from catalyflow.runner.events import StepEvent, StepStatus
-from catalyflow.runner.segment_runner import humanize_error, run_segment
+from catalyflow.runner.segment_runner import SegmentResult, humanize_error, run_segment
 
 logger = logging.getLogger(__name__)
 
@@ -71,7 +73,29 @@ async def ollama_problem(spec: FlowSpec) -> tuple[str, str] | None:
 async def execute_run(
     run_id: uuid.UUID, *, runner: Any = run_segment, publish: Publish = redis_publish
 ) -> None:
-    """執行一筆紀錄：編譯它綁定的版本，逐段執行，前一段的 handoff 當下一段的輸入。"""
+    """執行一筆紀錄：編譯它綁定的版本，依段落樹逐段執行。"""
+    await _drive(run_id, None, runner, publish)
+
+
+async def resume_run(
+    run_id: uuid.UUID,
+    gate_id: str,
+    text: str,
+    *,
+    runner: Any = run_segment,
+    publish: Publish = redis_publish,
+) -> None:
+    """人工審核核准後，從該審核積木之後的段落繼續執行。"""
+    await _drive(run_id, (gate_id, text), runner, publish)
+
+
+class _Stop(Exception):
+    """執行已經以某個狀態結束（已寫入資料庫），不再處理後面的工作。"""
+
+
+async def _drive(
+    run_id: uuid.UUID, resume: tuple[str, str] | None, runner: Any, publish: Publish
+) -> None:
     sessions = session_factory()
 
     async def publish_event(message: dict[str, Any]) -> None:
@@ -80,22 +104,29 @@ async def execute_run(
         except Exception as exc:
             logger.warning("執行 %s 的 Redis 事件發布失敗（%s）", run_id, type(exc).__name__)
 
-    async def finish(status: str, error: str | None = None) -> None:
-        async with sessions() as session:
-            message = await persist.mark_run(session, run_id, status, error)
-            await session.commit()
-        if message is not None:
-            await publish_event(message)
-
-    finished_blocks: set[str] = set()
-
     async def on_event(event: StepEvent) -> None:
-        if event.status in (StepStatus.DONE, StepStatus.FAILED, StepStatus.SKIPPED):
-            finished_blocks.add(event.block_id)
         async with sessions() as session:
             message = await persist.record_step(session, run_id, event)
             await session.commit()
         await publish_event(message)
+
+    async def finish(status: str, error: str | None = None, skip: list[str] | None = None) -> None:
+        messages: list[dict[str, Any]] = []
+        async with sessions() as session:
+            if skip:
+                messages += await persist.mark_skipped(session, run_id, skip)
+            end = await persist.mark_run(session, run_id, status, error)
+            await session.commit()
+        if end is not None:
+            messages.append(end)
+        for message in messages:
+            await publish_event(message)
+
+    async def stop(block_id: str, status: StepStatus, reason: str, all_blocks: list[str]) -> None:
+        await on_event(StepEvent(block_id, status, error=reason))
+        run_status = "blocked" if status == StepStatus.BLOCKED else "failed"
+        await finish(run_status, reason, skip=all_blocks)
+        raise _Stop
 
     async def run_flow() -> None:
         async with sessions() as session:
@@ -106,38 +137,82 @@ async def execute_run(
             version = await session.get(FlowVersion, run.flow_version_id)
             assert version is not None
             spec = FlowSpec.model_validate(version.spec)
-            input_value = run.input_ref
+            input_value, input_kind = run.input_ref, run.input_kind
             ctx = await compile_context(session)
-            await persist.mark_run(session, run_id, "running")
+            if resume is None:
+                await persist.mark_run(session, run_id, "running")
             await session.commit()
 
+        blocks = {b.id: b for b in spec.blocks}
+        all_blocks = [b.id for b in spec.blocks]
+        start = next(b.id for b in spec.blocks if b.type in START_TYPES)
         problem = await ollama_problem(spec)
         if problem is not None:
             block_id, message = problem
-            await on_event(StepEvent(block_id, StepStatus.FAILED, error=message))
-            await finish("failed", message)
-            return
+            await stop(block_id, StepStatus.FAILED, message, [])
         compiled = compile_flow(spec, ctx)
-        outputs: dict[str, str] = {}
-        current = input_value
-        for segment in compiled.segments:
-            result = await runner(segment, current, on_event)
+        child_of = {seg.entry_block: seg.index for seg in compiled.segments if seg.entry_block}
+
+        work: list[tuple[int, str]]
+        if resume is None:
+            if input_kind == "text":
+                outcome = await boundaries.check_run_input(run_id, input_value)
+                if outcome.action == "block":
+                    await stop(start, StepStatus.BLOCKED, outcome.reason or "", all_blocks)
+            work = [(0, input_value)]
+        else:
+            gate_id, text = resume
+            await on_event(StepEvent(gate_id, StepStatus.DONE, output=text))
+            work = [(child_of[gate_id], text)]
+
+        while work:
+            index, text = work.pop(0)
+            segment = compiled.segments[index]
+            result = SegmentResult()
+            if segment.flow is not None:
+                result = await runner(segment, text, on_event)
             if result.failed_block is not None or result.error:
-                await finish("failed", result.error or "積木執行失敗，請檢查積木設定與輸入後重試。")
+                error = result.error or "積木執行失敗，請檢查積木設定與輸入後重試。"
+                await finish("failed", error)
                 return
-            outputs.update({k: v for k, v in result.outputs.items() if k != "handoff"})
-            current = next(iter(result.handoffs.values()), "")
-        for block in spec.blocks:
-            if block.id not in finished_blocks:
-                await on_event(StepEvent(block.id, StepStatus.SKIPPED))
+            outputs = {k: v for k, v in result.outputs.items() if k in segment.output_blocks}
+            if outputs:
+                async with sessions() as session:
+                    await persist.record_run_result(session, run_id, outputs)
+                    await session.commit()
+            for boundary in segment.exits:
+                handed = text if boundary in segment.passthrough else result.handoffs.get(boundary)
+                if handed is None:  # 條件分支沒有走到這個切段點
+                    continue
+                block = blocks[boundary]
+                is_gate = block.type in GATES
+                if is_gate:
+                    await on_event(StepEvent(boundary, StepStatus.RUNNING))
+                outcome = await boundaries.handle_boundary(run_id, block, handed)
+                if outcome.action == "block":
+                    await stop(boundary, StepStatus.BLOCKED, outcome.reason or "", all_blocks)
+                if outcome.action == "pause":
+                    await on_event(StepEvent(boundary, StepStatus.AWAITING))
+                    continue
+                forwarded = handed if outcome.text is None else outcome.text
+                if is_gate:
+                    await on_event(StepEvent(boundary, StepStatus.DONE, output=forwarded))
+                work.append((child_of[boundary], forwarded))
+
         async with sessions() as session:
-            await persist.record_run_result(session, run_id, outputs)
+            await session.get(Run, run_id, with_for_update=True)  # 同一筆執行的多個續跑依序結算
+            waiting = await persist.pending_approvals(session, run_id)
             await session.commit()
-        await finish("done")
+        if waiting:
+            await finish("awaiting_approval")
+        else:
+            await finish("done", skip=all_blocks)
 
     try:
         try:
             await run_flow()
+        except _Stop:
+            pass
         except CompileError as exc:
             await finish("failed", f"流程無法編譯：{exc}")
         except Exception as exc:
