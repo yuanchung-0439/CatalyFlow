@@ -1,4 +1,6 @@
+import json
 import uuid
+from collections import Counter
 from pathlib import Path
 
 import pytest
@@ -6,25 +8,59 @@ from sqlalchemy import func, select
 
 from catalyflow.config import get_settings
 from catalyflow.db.models import Flow, FlowVersion, KbDocument, KnowledgeBase, Run
+from catalyflow.db.models import TestCase as SavedTestCase
+from catalyflow.db.models import TestSet as SavedTestSet
 from catalyflow.flowspec.model import FlowSpec
 from catalyflow.flowspec.validate import validate_flow
 from catalyflow.runner.pipeline import execute_run
 from catalyflow.templates import import_templates, load_templates, with_knowledge_base
+from catalyflow.testing.testsets import case_file_path
 from tests.pdf import text_pdf
 
 TEMPLATES = get_settings().templates_dir
 
 
-def test_both_templates_exist_and_validate():
+def test_all_templates_exist_and_validate():
     templates = {t.key: t for t in load_templates(TEMPLATES)}
-    assert set(templates) == {"document-processing", "research-assistant"}
+    assert set(templates) == {"document-processing", "research-assistant", "inbox-digest"}
     doc = FlowSpec.model_validate(templates["document-processing"].spec)
     assert validate_flow(doc, set()) == []
+    inbox = FlowSpec.model_validate(templates["inbox-digest"].spec)
+    assert validate_flow(inbox, set()) == []
     kb_id = str(uuid.uuid4())
     research = FlowSpec.model_validate(
         with_knowledge_base(templates["research-assistant"].spec, kb_id)
     )
     assert validate_flow(research, {kb_id}) == []
+
+
+def test_document_template_reviews_both_summaries():
+    spec = next(t for t in load_templates(TEMPLATES) if t.key == "document-processing").spec
+    blocks = {b["id"]: b for b in spec["blocks"]}
+    feeds = {link["target"]: link["source"] for link in spec["links"]}
+    for output, agent in (("contract_summary", "contract_points"), ("summary", "general_summary")):
+        gate = blocks[feeds[output]]
+        assert gate["type"] == "approval" and feeds[gate["id"]] == agent
+        assert gate["settings"]["mode"] == "low_confidence"
+        assert gate["settings"]["threshold"] == 70
+        assert gate["settings"]["instructions"] == "請確認摘要沒有遺漏金額與期限"
+
+
+def test_inbox_template_runs_every_morning_from_files():
+    spec = next(t for t in load_templates(TEMPLATES) if t.key == "inbox-digest").spec
+    start = next(b for b in spec["blocks"] if b["type"] == "schedule")
+    assert start["settings"]["cron"] == "0 9 * * *" and start["settings"]["kind"] == "file"
+    assert [b["type"] for b in spec["blocks"]] == ["schedule", "doc_parse", "agent", "output"]
+
+
+def test_demo_test_set_has_forty_documents():
+    template = next(t for t in load_templates(TEMPLATES) if t.key == "document-processing")
+    assert template.test_set is not None and template.test_set.name == "文件分類 40 份"
+    folder = TEMPLATES / template.test_set.directory
+    cases = json.loads((folder / "cases.json").read_text(encoding="utf-8"))
+    assert len(cases) == 40
+    assert Counter(c["expected"] for c in cases) == {"公文": 10, "合約": 10, "報告": 10, "其他": 10}
+    assert all((folder / c["input"]).is_file() for c in cases)
 
 
 def test_template_documents_exist():
@@ -36,13 +72,20 @@ def test_template_documents_exist():
 async def test_import_twice_creates_each_flow_once(db, queue):
     first = await import_templates(TEMPLATES, queue)
     second = await import_templates(TEMPLATES, queue)
-    assert len(first) == 2 and second == []
+    assert len(first) == 3 and second == []
     async with db() as session:
-        assert await session.scalar(select(func.count()).select_from(Flow)) == 2
+        assert await session.scalar(select(func.count()).select_from(Flow)) == 3
         assert await session.scalar(select(func.count()).select_from(KnowledgeBase)) == 1
         assert await session.scalar(select(func.count()).select_from(KbDocument)) == 1
+        test_set = (await session.scalars(select(SavedTestSet))).one()
+        cases = (await session.scalars(select(SavedTestCase))).all()
+        doc_flow = await session.scalar(
+            select(Flow).where(Flow.template_key == "document-processing"))
         kb = (await session.scalars(select(KnowledgeBase))).one()
         specs = (await session.scalars(select(FlowVersion.spec))).all()
+    assert test_set.name == "文件分類 40 份" and test_set.flow_id == doc_flow.id
+    assert test_set.input_kind == "file" and len(cases) == 40
+    assert all(case_file_path(test_set.id, c.input_file).is_file() for c in cases)
     knowledge = [b for s in specs for b in s["blocks"] if b["type"] == "knowledge"]
     assert [b["settings"]["knowledge_base_id"] for b in knowledge] == [str(kb.id)]
     assert [job[0] for job in queue.jobs] == ["ingest_document"]
@@ -57,9 +100,9 @@ async def test_renamed_template_is_not_imported_again(client, db, queue, legacy)
         )
         assert created.status_code == 201, created.text
         flow_id = uuid.UUID(created.json()["id"])
-        assert len(await import_templates(TEMPLATES, queue)) == 1
-    else:
         assert len(await import_templates(TEMPLATES, queue)) == 2
+    else:
+        assert len(await import_templates(TEMPLATES, queue)) == 3
         async with db() as session:
             ids = await session.scalars(select(Flow.id).where(Flow.name == template.name))
             flow_id = ids.one()
@@ -70,14 +113,14 @@ async def test_renamed_template_is_not_imported_again(client, db, queue, legacy)
     async with db() as session:
         flow = await session.get(Flow, flow_id)
         assert (flow.name, flow.template_key) == ("我的文件流程", template.key)
-        assert await session.scalar(select(func.count()).select_from(Flow)) == 2
+        assert await session.scalar(select(func.count()).select_from(Flow)) == 3
 
 
 async def test_templates_listed_by_api(client):
     response = await client.get("/api/templates")
     assert response.status_code == 200
     keys = {t["key"] for t in response.json()}
-    assert keys == {"document-processing", "research-assistant"}
+    assert keys == {"document-processing", "research-assistant", "inbox-digest"}
     assert all(t["name"] and t["description"] and t["spec"]["blocks"] for t in response.json())
 
 

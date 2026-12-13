@@ -4,6 +4,7 @@ import asyncio
 import json
 import logging
 import uuid
+from contextlib import ExitStack
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -20,8 +21,15 @@ from catalyflow.flowspec.model import BlockType, FlowSpec
 from catalyflow.kb import ingest
 from catalyflow.promotion import set_live
 from catalyflow.queue import JobQueue, get_queue
+from catalyflow.testing import testsets
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass
+class TemplateTestSet:
+    name: str
+    directory: str  # 相對於 templates/，內含 cases.json 與案例檔案
 
 
 @dataclass
@@ -33,6 +41,7 @@ class Template:
     directory: Path
     knowledge_base: str | None = None
     documents: list[str] = field(default_factory=list)
+    test_set: TemplateTestSet | None = None
 
 
 def load_templates(directory: Path) -> list[Template]:
@@ -40,6 +49,7 @@ def load_templates(directory: Path) -> list[Template]:
     for path in sorted(directory.glob("*.json")):
         raw = json.loads(path.read_text(encoding="utf-8"))
         kb = raw.get("knowledge_base") or {}
+        test_set = raw.get("test_set")
         templates.append(
             Template(
                 key=raw["key"],
@@ -49,6 +59,7 @@ def load_templates(directory: Path) -> list[Template]:
                 directory=directory,
                 knowledge_base=kb.get("name"),
                 documents=list(kb.get("documents", [])),
+                test_set=TemplateTestSet(**test_set) if test_set else None,
             )
         )
     return templates
@@ -108,6 +119,20 @@ async def ensure_knowledge_base(
     return kb
 
 
+async def add_test_set(session: AsyncSession, template: Template, flow_id: uuid.UUID) -> None:
+    """範本附帶的示範測試集：案例檔案複製到資料夾，跟流程在同一個交易中建立。"""
+    assert template.test_set is not None
+    folder = template.directory / template.test_set.directory
+    raw = (folder / "cases.json").read_bytes()
+    cases = testsets.parse_cases("cases.json", raw)
+    test_set = testsets.create_test_set(session, flow_id, template.test_set.name, "file")
+    with ExitStack() as stack:
+        files = {c.input: stack.enter_context((folder / c.input).open("rb")) for c in cases}
+        testsets.save_case_files(test_set.id, files)
+    await session.flush()  # 先寫入測試集，案例才能引用它
+    testsets.store_cases(session, test_set, cases)
+
+
 async def import_templates(
     directory: Path | None = None, queue: JobQueue | None = None
 ) -> list[uuid.UUID]:
@@ -152,6 +177,8 @@ async def import_templates(
             flow = await session.get(Flow, flow_id)
             assert flow is not None
             await set_live(session, flow, first)
+            if template.test_set is not None:
+                await add_test_set(session, template, flow_id)
             await session.commit()
             created.append(flow_id)
             logger.info("已匯入範本：%s", template.name)

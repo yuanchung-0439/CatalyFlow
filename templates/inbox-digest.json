@@ -1,0 +1,19 @@
+{
+  "key": "inbox-digest",
+  "name": "收件匣每日摘要",
+  "description": "每天早上 9 點處理收件匣資料夾裡的新文件：解析後寫成摘要。把檔案放進收件匣即可，不用手動執行。",
+  "spec": {
+    "format_version": 1,
+    "blocks": [
+      {"id": "morning", "type": "schedule", "settings": {"label": "每天 09:00", "cron": "0 9 * * *", "kind": "file", "retries": 3, "retry_base_seconds": 30}, "position": {"x": 0, "y": 120}},
+      {"id": "parse", "type": "doc_parse", "settings": {"label": "解析文件", "ocr": false}, "position": {"x": 260, "y": 120}},
+      {"id": "digest", "type": "agent", "settings": {"label": "寫摘要", "model": "breeze2:8b", "temperature": 0.3, "instructions": "請用繁體中文為這份文件寫三句以內的摘要，最後一行列出需要回覆或處理的事項；沒有的話寫「無待辦事項」。"}, "position": {"x": 560, "y": 120}},
+      {"id": "result", "type": "output", "settings": {"label": "每日摘要"}, "position": {"x": 840, "y": 120}}
+    ],
+    "links": [
+      {"source": "morning", "source_port": "out", "target": "parse", "target_port": "in"},
+      {"source": "parse", "source_port": "out", "target": "digest", "target_port": "in"},
+      {"source": "digest", "source_port": "out", "target": "result", "target_port": "in"}
+    ]
+  }
+}

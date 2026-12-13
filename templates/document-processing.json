@@ -1,7 +1,8 @@
 {
   "key": "document-processing",
   "name": "文件處理",
-  "description": "上傳 PDF 或 Word：解析後同時判斷文件類別，並依是否為合約走不同的摘要方式。",
+  "description": "上傳 PDF 或 Word：解析後同時判斷文件類別，並依是否為合約走不同的摘要方式；評審模型信心不足的摘要會先送人工審核。",
+  "test_set": {"name": "文件分類 40 份", "directory": "testsets/document-classification"},
   "spec": {
     "format_version": 1,
     "blocks": [
@@ -11,9 +12,11 @@
       {"id": "category", "type": "output", "settings": {"label": "文件類別"}, "position": {"x": 840, "y": 20}},
       {"id": "is_contract", "type": "condition", "settings": {"label": "是不是合約", "mode": "llm_judge", "value": "這份文件是合約、協議或契約"}, "position": {"x": 560, "y": 260}},
       {"id": "contract_points", "type": "agent", "settings": {"label": "整理合約重點", "model": "breeze2:8b", "temperature": 0.2, "instructions": "你是法務助理。請用繁體中文條列這份合約的重點：雙方當事人、標的、金額與付款方式、期間、違約與終止條款。找不到的項目寫「未載明」，不要自行推測。"}, "position": {"x": 840, "y": 180}},
-      {"id": "contract_summary", "type": "output", "settings": {"label": "合約重點"}, "position": {"x": 1120, "y": 180}},
+      {"id": "review_contract", "type": "approval", "settings": {"label": "確認合約重點", "mode": "low_confidence", "threshold": 70, "instructions": "請確認摘要沒有遺漏金額與期限"}, "position": {"x": 1120, "y": 180}},
+      {"id": "contract_summary", "type": "output", "settings": {"label": "合約重點"}, "position": {"x": 1400, "y": 180}},
       {"id": "general_summary", "type": "agent", "settings": {"label": "一般摘要", "model": "breeze2:8b", "temperature": 0.3, "instructions": "請用繁體中文為這份文件寫一段五句以內的摘要，最後列出三個關鍵字。"}, "position": {"x": 840, "y": 380}},
-      {"id": "summary", "type": "output", "settings": {"label": "文件摘要"}, "position": {"x": 1120, "y": 380}}
+      {"id": "review_summary", "type": "approval", "settings": {"label": "確認摘要", "mode": "low_confidence", "threshold": 70, "instructions": "請確認摘要沒有遺漏金額與期限"}, "position": {"x": 1120, "y": 380}},
+      {"id": "summary", "type": "output", "settings": {"label": "文件摘要"}, "position": {"x": 1400, "y": 380}}
     ],
     "links": [
       {"source": "upload", "source_port": "out", "target": "parse", "target_port": "in"},
@@ -21,9 +24,11 @@
       {"source": "classify", "source_port": "out", "target": "category", "target_port": "in"},
       {"source": "parse", "source_port": "out", "target": "is_contract", "target_port": "in"},
       {"source": "is_contract", "source_port": "true", "target": "contract_points", "target_port": "in"},
-      {"source": "contract_points", "source_port": "out", "target": "contract_summary", "target_port": "in"},
+      {"source": "contract_points", "source_port": "out", "target": "review_contract", "target_port": "in"},
+      {"source": "review_contract", "source_port": "out", "target": "contract_summary", "target_port": "in"},
       {"source": "is_contract", "source_port": "false", "target": "general_summary", "target_port": "in"},
-      {"source": "general_summary", "source_port": "out", "target": "summary", "target_port": "in"}
+      {"source": "general_summary", "source_port": "out", "target": "review_summary", "target_port": "in"},
+      {"source": "review_summary", "source_port": "out", "target": "summary", "target_port": "in"}
     ]
   }
 }
