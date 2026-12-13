@@ -38,6 +38,9 @@ PROMPT = (
 Classify = Callable[[str], Awaitable[bool]]
 
 
+JUDGE_NO = r"\W*否"  # 只接受明確的「否」，其他回答一律視為無法判讀
+
+
 class GuardUnavailable(Exception):
     """連不上 Ollama 或安全模型不存在；呼叫端必須讓執行失敗，不可放行。"""
 
@@ -81,7 +84,13 @@ async def ollama_classify(text: str, client: httpx.AsyncClient | None = None) ->
         answer = response.json()["response"]
     except (ValueError, KeyError) as exc:
         raise GuardUnavailable("Ollama 回傳的格式不正確") from exc
-    return re.match(JUDGE_YES, str(answer)) is not None
+    if not isinstance(answer, str):
+        raise GuardUnavailable("安全模型的回答無法判讀（沒有回傳文字）")
+    if re.match(JUDGE_YES, answer):
+        return True
+    if re.match(JUDGE_NO, answer):
+        return False
+    raise GuardUnavailable(f"安全模型的回答無法判讀（「{answer.strip()[:20]}」）")
 
 
 def _excerpt(text: str) -> str:
@@ -98,13 +107,16 @@ async def check_injection(text: str, *, classify: Classify | None = None) -> Ver
         if not await judge(part):
             continue
         trigger = part
-        for size in WINDOWS:
-            if len(trigger) <= size:
-                continue
-            for window in chunks(trigger, size, size // 4):
-                if await judge(window):
-                    trigger = window
-                    break
+        try:
+            for size in WINDOWS:
+                if len(trigger) <= size:
+                    continue
+                for window in chunks(trigger, size, size // 4):
+                    if await judge(window):
+                        trigger = window
+                        break
+        except GuardUnavailable:
+            pass  # 已判定攔截；縮小觸發片段失敗時保留目前的片段
         return Verdict(
             allowed=False, source="model", reason="內容疑似提示注入", excerpt=_excerpt(trigger)
         )
