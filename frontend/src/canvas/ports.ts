@@ -3,9 +3,9 @@ import { BLOCKS } from "./blockTypes";
 
 export type ConnectResult = { ok: true } | { ok: false; reason: string };
 
-/** 與後端 output_port_type 一致：輸入積木設為檔案時，輸出的是文件。 */
+/** 與後端 output_port_type 一致：輸入或排程積木設為檔案時，輸出的是文件。 */
 export function outputPortType(type: BlockType, port: string, settings: Record<string, unknown>): PortType | undefined {
-  if (type === "input" && port === "out") return settings.kind === "file" ? "document" : "text";
+  if ((type === "input" || type === "schedule") && port === "out") return settings.kind === "file" ? "document" : "text";
   return BLOCKS[type].outputs[port];
 }
 

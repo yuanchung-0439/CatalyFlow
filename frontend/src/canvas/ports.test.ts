@@ -19,6 +19,13 @@ describe("canConnect", () => {
     expect(result.ok).toBe(false);
   });
 
+  it("排程積木設為收件匣檔案時輸出文件，要先經過文件解析", () => {
+    expect(canConnect("schedule", "out", "doc_parse", "in", { kind: "file" })).toEqual({ ok: true });
+    expect(canConnect("schedule", "out", "agent", "in", { kind: "file" }).ok).toBe(false);
+    expect(canConnect("schedule", "out", "agent", "in", { kind: "text" })).toEqual({ ok: true });
+    expect(canConnect("schedule", "out", "doc_parse", "in", { kind: "text" }).ok).toBe(false);
+  });
+
   it("工具接到 Agent 的工具口", () => {
     expect(canConnect("tool", "out", "agent", "tools", {})).toEqual({ ok: true });
   });
