@@ -35,6 +35,14 @@ class Flow(Base):
     created_at: Mapped[datetime] = timestamp()
     updated_at: Mapped[datetime] = timestamp()
     archived: Mapped[bool] = mapped_column(Boolean, default=False)
+    live_version_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("flow_versions.id", use_alter=True, name="fk_flows_live_version_id")
+    )
+    gate_test_set_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("test_sets.id", ondelete="SET NULL", use_alter=True,
+                   name="fk_flows_gate_test_set_id")
+    )
+    webhook_token: Mapped[str | None] = mapped_column(String(64), unique=True)  # SHA-256
 
 
 class FlowVersion(Base):
@@ -198,3 +206,15 @@ class ComparisonItem(Base):
     run_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("runs.id"), unique=True)
     passed: Mapped[bool | None] = mapped_column(Boolean)
     scored: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class VersionPromotion(Base):
+    __tablename__ = "version_promotions"
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    flow_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("flows.id"), index=True)
+    version_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("flow_versions.id"), index=True)
+    created_at: Mapped[datetime] = timestamp()
+    forced: Mapped[bool] = mapped_column(Boolean, default=False)
+    reason: Mapped[str | None] = mapped_column(Text)
+    comparison_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("comparisons.id"))
