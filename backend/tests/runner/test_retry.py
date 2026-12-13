@@ -3,15 +3,18 @@ import uuid
 import pytest
 from sqlalchemy import select
 
-from catalyflow.db.models import Run
+from catalyflow.db.models import AuditEvent, Flow, Run
 from catalyflow.runner import boundaries, rawstore
 from catalyflow.runner.boundaries import BoundaryOutcome
 from catalyflow.runner.events import StepStatus
 from catalyflow.runner.pipeline import abort_run, execute_run
 from catalyflow.runner.segment_runner import SegmentResult
+from tests.pii_scan import find_raw_pii
 from tests.runner.test_pipeline import FakeRunner, Published
 from tests.specs import schedule_spec
 from tests.test_scheduler import at, make_flow
+
+RAW = "聯絡人身分證 A123456789，電話 0912345678"
 
 
 async def due_run(client, spec=None):
@@ -93,3 +96,41 @@ async def test_blocked_and_rejected_runs_do_not_retry(
         await abort_run(first, "in", StepStatus.FAILED, status, "審核退回。", publish=Published())
     assert [run.status for run in await attempts(db)] == [status]
     assert scheduler_queue.jobs == [("execute_run", str(first))]
+
+
+async def test_exhaustion_creates_one_notification_and_audit_without_raw_pii(
+    client, db, scheduler_queue
+):
+    from catalyflow.scheduler import on_run_settled
+
+    flow_id, first = await due_run(client, schedule_spec(text=RAW, retries=2))
+    saved = (await client.get(f"/api/flows/{flow_id}")).json()
+    assert saved["spec"]["blocks"][0]["settings"]["text"] == RAW
+    runner = FakeRunner({0: SegmentResult(error=f"處理失敗：{RAW}。請檢查輸入。")})
+    # 讓通知也包含需要遮罩的文字，再改回流程名稱以隔離既有的名稱欄位。
+    async with db() as session:
+        flow = await session.get(Flow, flow_id)
+        flow.name = RAW
+        await session.commit()
+    for index in range(3):
+        run_id = uuid.UUID(scheduler_queue.jobs[index][1])
+        assert await rawstore.get_input(run_id) == RAW
+        await execute_run(run_id, runner=runner, publish=Published())
+        assert await rawstore.get_input(run_id) is None
+        await on_run_settled(run_id, "failed")
+    assert [call[1] for call in runner.calls] == [RAW] * 3
+    assert len(scheduler_queue.jobs) == 3 and scheduler_queue.jobs[0][1] == str(first)
+    notifications = (await client.get("/api/notifications?unread=1")).json()
+    (notice,) = notifications
+    assert notice["kind"] == "retry_exhausted" and notice["link"] == f"/runs/{run_id}"
+    assert "排程執行失敗：" in notice["title"] and "重試 2 次仍然失敗" in notice["title"]
+    assert "[身分證字號_1]" in notice["title"]
+    async with db() as session:
+        flow = await session.get(Flow, flow_id)
+        flow.name = "定時整理"
+        await session.flush()
+        (audit,) = (
+            await session.scalars(select(AuditEvent).where(AuditEvent.kind == "retry_exhausted"))
+        ).all()
+        assert (audit.run_id, audit.flow_id, audit.actor) == (run_id, flow_id, "scheduler")
+        assert await find_raw_pii(session, ["A123456789", "0912345678"]) == []

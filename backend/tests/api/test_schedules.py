@@ -86,3 +86,24 @@ async def test_no_schedule_on_live_version_cannot_be_run_now(client):
     await client.put(f"/api/flows/{flow_id}", json={"spec": schedule_spec()})
     response = await client.post(f"/api/schedules/{flow_id}/run-now")
     assert response.status_code == 404 and "上線版" in response.json()["detail"]
+
+
+async def test_notifications_read_and_read_all(client, db):
+    from catalyflow.notify import notify
+
+    async with db() as session:
+        await notify(session, "retry_exhausted", "第一筆", "聯絡 test@example.org", "/runs/1")
+        await notify(session, "retry_exhausted", "第二筆", "處理失敗", "/runs/2")
+        await session.commit()
+    url = "/api/notifications"
+    notifications = (await client.get(f"{url}?unread=1")).json()
+    assert len(notifications) == 2
+    first = next(item for item in notifications if item["title"] == "第一筆")
+    assert first["body"] == "聯絡 [Email_1]" and first["read_at"] is None
+    read = await client.post(f"{url}/{first['id']}/read")
+    assert read.status_code == 200 and read.json()["read_at"] is not None
+    unread = (await client.get(f"{url}?unread=1")).json()
+    assert [item["title"] for item in unread] == ["第二筆"]
+    assert (await client.post(f"{url}/read-all")).status_code == 200
+    assert (await client.get(f"{url}?unread=1")).json() == []
+    assert len((await client.get(url)).json()) == 2

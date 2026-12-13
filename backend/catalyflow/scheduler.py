@@ -13,12 +13,14 @@ from croniter import CroniterBadDateError, croniter
 from sqlalchemy import Select, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from catalyflow.audit import record_audit
 from catalyflow.config import get_settings
-from catalyflow.db.models import Batch, Flow, FlowVersion, Run, ScheduleState
+from catalyflow.db.models import AuditEvent, Batch, Flow, FlowVersion, Run, ScheduleState
 from catalyflow.db.queries import get_active_flow
 from catalyflow.db.session import session_factory
 from catalyflow.flowspec.model import Block, BlockType, FlowSpec
 from catalyflow.flowspec.schedule import schedule_block, schedule_text
+from catalyflow.notify import notify
 from catalyflow.queue import JobQueue, get_queue
 from catalyflow.runner import persist, rawstore
 from catalyflow.safety.pii import mask_pii
@@ -290,9 +292,13 @@ async def on_run_settled(run_id: uuid.UUID, status: str) -> None:
             if version is None:
                 return
             block = schedule_block(FlowSpec.model_validate(version.spec))
-            if block is None or run.attempt > block.settings.get("retries", 3):
+            if block is None:
                 return
-            await _retry_run(session, run, block, run.finished_at)
+            retries = block.settings.get("retries", 3)
+            if run.attempt <= retries:
+                await _retry_run(session, run, block, run.finished_at)
+            else:
+                await _report_exhausted(session, run, version.flow_id, retries, run.finished_at)
     except Exception as exc:
         logger.error(
             "執行 %s 無法安排重試，請檢查排程原文與服務連線（%s）", run_id, type(exc).__name__
@@ -329,3 +335,35 @@ async def _retry_run(session: AsyncSession, run: Run, block: Block, now: datetim
         raise
     delay = block.settings.get("retry_base_seconds", 30) * 2 ** (run.attempt - 1)
     await _enqueue_runs(session, get_queue(), [retry], now, defer_seconds=delay)
+
+
+async def _report_exhausted(
+    session: AsyncSession, run: Run, flow_id: uuid.UUID, retries: int, now: datetime
+) -> None:
+    exists = await session.scalar(
+        select(AuditEvent.id)
+        .where(
+            AuditEvent.kind == "retry_exhausted",
+            AuditEvent.run_id == run.id,
+        )
+        .limit(1)
+    )
+    if exists is not None:
+        return
+    flow = await session.get(Flow, flow_id)
+    assert flow is not None
+    title = f"排程執行失敗：{flow.name} 重試 {retries} 次仍然失敗"
+    guidance = "請查看最後一筆執行，修正流程設定或輸入後再執行。"
+    body = f"{run.error}\n\n{guidance}" if run.error else guidance
+    await notify(session, "retry_exhausted", title, body, f"/runs/{run.id}", now=now)
+    await record_audit(
+        session,
+        "retry_exhausted",
+        summary=title,
+        actor="scheduler",
+        run_id=run.id,
+        flow_id=flow_id,
+        detail={"retries": retries},
+        now=now,
+    )
+    await session.commit()

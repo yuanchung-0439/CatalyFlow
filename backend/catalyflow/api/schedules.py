@@ -127,6 +127,7 @@ async def change_pause(session: Session, flow_id: uuid.UUID, paused: bool) -> Sc
         actor="console",
         summary=f"已{action}流程「{flow.name}」的排程。",
         detail={"paused": paused},
+        now=now,
     )
     await session.commit()
     return ScheduleChange(paused=paused)

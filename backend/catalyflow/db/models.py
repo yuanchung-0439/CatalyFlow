@@ -94,6 +94,20 @@ class ScheduleState(Base):
     updated_at: Mapped[datetime] = timestamp()
 
 
+class Notification(Base):
+    __tablename__ = "notifications"
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, index=True
+    )
+    kind: Mapped[str] = mapped_column(String(30))
+    title: Mapped[str] = mapped_column(Text)
+    body: Mapped[str] = mapped_column(Text)
+    link: Mapped[str] = mapped_column(Text)
+    read_at: Mapped[datetime | None] = timestamp(nullable=True)
+
+
 class RunStep(Base):
     __tablename__ = "run_steps"
     __table_args__ = (UniqueConstraint("run_id", "block_id"),)
