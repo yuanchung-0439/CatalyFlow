@@ -5,6 +5,7 @@ from collections.abc import Awaitable, Callable, Sequence
 from datetime import datetime
 from functools import partial
 from statistics import mean
+from typing import Literal
 
 from sqlalchemy import ColumnElement, and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -30,6 +31,7 @@ from catalyflow.testing import scoring, testsets
 logger = logging.getLogger(__name__)
 QUEUE_ERROR = "無法將測試排入執行佇列，請確認 Redis 正在執行後重新比較。"
 SegmentRunner = Callable[[CompiledSegment, str, OnEvent], Awaitable[SegmentResult]]
+Assessment = Literal["pending", "scored", "unscorable", "execution_failed"]
 
 
 class ComparisonUnavailable(Exception):
@@ -215,6 +217,7 @@ async def score_comparison_item(item_id: uuid.UUID) -> None:
                     "無法讀取測試執行 %s 的原始輸出（%s）", item.run_id, type(exc).__name__,
                 )
         passed = await evaluate(comparison, case, output) if status == "done" else False
+        # 有預期答案卻無法評分時，保留空的通過結果，並記下評分工作已完成。
         persist.write_comparison_item(
             session, item, passed=passed, scored=case.expected is not None,
         )
@@ -277,16 +280,16 @@ async def finish_if_scored(session: AsyncSession, comparison: Comparison) -> Non
     if pending is not None:
         return
     rows = (await session.execute(
-        select(ComparisonItem, Run.started_at, Run.finished_at)
+        select(ComparisonItem, Run.status, Run.started_at, Run.finished_at)
         .join(Run, Run.id == ComparisonItem.run_id)
         .where(ComparisonItem.comparison_id == comparison.id)
     )).all()
-    a = [(item, elapsed_ms(start, end)) for item, start, end in rows
+    a = [(item, status, elapsed_ms(start, end)) for item, status, start, end in rows
          if item.version == comparison.version_a]
-    b = [(item, elapsed_ms(start, end)) for item, start, end in rows
+    b = [(item, status, elapsed_ms(start, end)) for item, status, start, end in rows
          if item.version == comparison.version_b]
-    a_by_case = {item.case_id: item.passed for item, _ in a if item.scored}
-    b_by_case = {item.case_id: item.passed for item, _ in b if item.scored}
+    a_by_case = {item.case_id: item.passed for item, _, _ in a if item.scored}
+    b_by_case = {item.case_id: item.passed for item, _, _ in b if item.scored}
     scored_cases = a_by_case.keys() & b_by_case.keys()
     regressions = sum(is_regression(a_by_case[case], b_by_case[case]) for case in scored_cases)
     improvements = sum(is_regression(b_by_case[case], a_by_case[case]) for case in scored_cases)
@@ -300,16 +303,38 @@ def is_regression(a: bool | None, b: bool | None) -> bool:
     return a is True and b is False
 
 
+def assessment(item: ComparisonItem, run_status: str, *, has_expected: bool) -> Assessment:
+    if item.passed is None and not item.scored:
+        return "unscorable" if run_status == "done" and not has_expected else "pending"
+    if run_status != "done":
+        return "execution_failed"
+    return "unscorable" if item.passed is None else "scored"
+
+
 def elapsed_ms(start: datetime | None, end: datetime | None) -> int | None:
     return round((end - start).total_seconds() * 1000) if start and end else None
 
 
-def version_stats(items: list[tuple[ComparisonItem, int | None]]) -> dict[str, int | float]:
-    times = [ms for _, ms in items if ms is not None]
-    scored = sum(item.scored and item.passed is not None for item, _ in items)
-    passed = sum(item.scored and item.passed is True for item, _ in items)
-    return {"accuracy": passed / scored if scored else 0, "avg_ms": mean(times) if times else 0,
-            "passed": passed, "scored": scored}
+def version_stats(
+    items: list[tuple[ComparisonItem, str, int | None]],
+) -> dict[str, int | float]:
+    times = [ms for _, _, ms in items if ms is not None]
+    scored = sum(status == "done" and item.passed is not None for item, status, _ in items)
+    passed = sum(status == "done" and item.passed is True for item, status, _ in items)
+    unscorable = sum(status == "done" and item.passed is None for item, status, _ in items)
+    failed = sum(status != "done" for _, status, _ in items)
+    failed_without_expected = sum(status != "done" and not item.scored for item, status, _ in items)
+    # 有預期答案的執行失敗計為不通過，且在摘要中保留獨立的失敗數量。
+    denominator = scored + failed - failed_without_expected
+    return {
+        "accuracy": passed / denominator if denominator else 0,
+        "avg_ms": mean(times) if times else 0,
+        "passed": passed,
+        "scored": scored,
+        "unscorable": unscorable,
+        "execution_failed": failed,
+        "execution_failed_without_expected": failed_without_expected,
+    }
 
 
 async def load_items(

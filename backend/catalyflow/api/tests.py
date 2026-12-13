@@ -225,6 +225,7 @@ class ComparisonOut(BaseModel):
 class ComparisonSide(BaseModel):
     run_id: uuid.UUID
     status: str
+    assessment: compare.Assessment
     output: str | None
     passed: bool | None
     elapsed_ms: int | None
@@ -300,14 +301,13 @@ async def get_comparison(comparison_id: uuid.UUID, session: Session) -> Comparis
     scored = 0
     for _, case, item, run, output in rows:
         _, sides = by_case.setdefault(case.id, (case, {}))
+        assessment = compare.assessment(item, run.status, has_expected=case.expected is not None)
         sides[item.version] = ComparisonSide(
-            run_id=run.id, status=run.status, output=output, passed=item.passed,
+            run_id=run.id, status=run.status, assessment=assessment, output=output,
+            passed=item.passed,
             elapsed_ms=compare.elapsed_ms(run.started_at, run.finished_at),
         )
-        if (
-            item.scored or item.passed is not None
-            or (case.expected is None and run.status == "done")
-        ):
+        if assessment != "pending":
             scored += 1
     items = []
     for case, sides in by_case.values():

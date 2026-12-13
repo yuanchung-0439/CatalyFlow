@@ -114,16 +114,22 @@ async def test_comparison_scores_and_flags_regressions(client, db, queue, monkey
     summary = detail["summary"]
     for side, accuracy, passed in [("a", 1, 2), ("b", 0.5, 1)]:
         assert summary[side]["accuracy"] == accuracy
-        assert summary[side]["passed"] == passed and summary[side]["scored"] == 2
+        assert summary[side]["passed"] == passed
+        assert summary[side]["scored"] == (1 if side == "b" and failed_run else 2)
         assert summary[side]["avg_ms"] >= 0
     assert summary["regressions"] == 1 and summary["improvements"] == 0
+    assert summary["a"]["unscorable"] == summary["b"]["unscorable"] == 1
+    assert summary["a"]["execution_failed"] == 0
+    assert summary["b"]["execution_failed"] == int(failed_run)
     good, worse, without_expected = detail["items"]
     assert [row["case"]["input_text"] for row in detail["items"]] == ["甲", "乙", "丙"]
     assert good["a"]["output"] == "甲" and good["a"]["elapsed_ms"] is not None
     assert not good["regression"] and worse["regression"] and not without_expected["regression"]
     assert worse["a"]["passed"] is True and worse["b"]["passed"] is False
     assert worse["b"]["status"] == ("failed" if failed_run else "done")
+    assert worse["b"]["assessment"] == ("execution_failed" if failed_run else "scored")
     assert without_expected["b"]["passed"] is None
+    assert without_expected["b"]["assessment"] == "unscorable"
     listed = (await client.get(f"/api/flows/{flow_id}/comparisons")).json()
     assert [entry["id"] for entry in listed] == [comparison_id]
     assert listed[0]["summary"] == summary
@@ -267,3 +273,79 @@ async def test_comparison_judge_counts_improvements(client, db, queue, monkeypat
     assert detail["summary"]["improvements"] == 1 and detail["summary"]["regressions"] == 0
     [row] = detail["items"]
     assert row["a"]["passed"] is False and row["b"]["passed"] is True
+
+
+async def assert_incomplete_promotion(client, flow_id, reason):
+    url = f"/api/flows/{flow_id}/versions/2"
+    result = (await client.get(f"{url}/promotion-check")).json()
+    assert not result["allowed"] and result["code"] == "incomplete"
+    assert reason in result["message"] and "重新比較" in result["message"]
+    response = await client.post(f"{url}/promote", json={"force_reason": "先上線觀察"})
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "incomplete"
+    assert (await client.get(f"/api/flows/{flow_id}")).json()["live_version"] == 1
+
+
+@pytest.mark.parametrize("invalid_reply", [False, True])
+async def test_judge_failure_blocks_promotion(client, db, queue, monkeypatch, invalid_reply):
+    from catalyflow.testing import scoring
+
+    def unavailable(*args, **kwargs):
+        if invalid_reply:
+            return "無法判斷"
+        raise ConnectionError
+
+    monkeypatch.setattr(scoring, "judge_answer", unavailable)
+    flow_id = await two_versions(client)
+    test_set_id = await upload(client, flow_id, [{"input": "甲", "expected": "甲"}])
+    response = await start_comparison(client, flow_id, test_set_id, scoring={"mode": "judge"})
+    assert response.status_code == 201, response.text
+    await execute_comparison_runs(db, queue, monkeypatch, lambda version, text: text)
+    await score_jobs(queue)
+    await assert_incomplete_promotion(client, flow_id, "Ollama")
+    detail = (await client.get(f"/api/comparisons/{response.json()['id']}")).json()
+    assert detail["status"] == "done"
+    [row] = detail["items"]
+    for side in ("a", "b"):
+        assert detail["summary"][side]["unscorable"] == 1
+        assert row[side]["assessment"] == "unscorable" and row[side]["passed"] is None
+
+
+async def test_execution_failure_without_expected_blocks_promotion(client, db, queue, monkeypatch):
+    flow_id = await two_versions(client)
+    test_set_id = await upload(client, flow_id, [{"input": "甲"}])
+    response = await start_comparison(client, flow_id, test_set_id)
+    assert response.status_code == 201, response.text
+
+    def run_case(version, text):
+        if version == 2:
+            return SegmentResult(failed_block="out", error="輸出失敗，請重試。")
+        return text
+
+    await execute_comparison_runs(db, queue, monkeypatch, run_case)
+    await score_jobs(queue)
+    await assert_incomplete_promotion(client, flow_id, "執行失敗")
+    detail = (await client.get(f"/api/comparisons/{response.json()['id']}")).json()
+    [row] = detail["items"]
+    assert detail["summary"]["a"]["unscorable"] == 1
+    assert detail["summary"]["b"]["execution_failed"] == 1
+    assert row["b"]["assessment"] == "execution_failed"
+
+
+async def test_expired_original_output_blocks_promotion(client, db, queue, monkeypatch):
+    flow_id = await two_versions(client)
+    test_set_id = await upload(client, flow_id, [
+        {"input": "a@example.com", "expected": "a@example.com"},
+    ])
+    response = await start_comparison(client, flow_id, test_set_id)
+    assert response.status_code == 201, response.text
+    candidate_run_id = uuid.UUID(queue.jobs[1][1])
+    await execute_comparison_runs(db, queue, monkeypatch, lambda version, text: text)
+    assert await rawstore.redis_client().delete(rawstore.comparison_output_key(candidate_run_id))
+    await score_jobs(queue)
+    await assert_incomplete_promotion(client, flow_id, "原文")
+    detail = (await client.get(f"/api/comparisons/{response.json()['id']}")).json()
+    [row] = detail["items"]
+    assert row["a"]["passed"] is True and row["b"]["passed"] is None
+    assert row["b"]["output"] == "[Email_1]" and row["b"]["assessment"] == "unscorable"
+    assert detail["summary"]["regressions"] == 0
