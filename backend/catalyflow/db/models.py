@@ -113,3 +113,54 @@ class KbDocument(Base):
     error: Mapped[str | None] = mapped_column(Text)
     chunks: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[datetime] = timestamp()
+
+
+class TestSet(Base):
+    __tablename__ = "test_sets"
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    flow_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("flows.id"), index=True)
+    name: Mapped[str] = mapped_column(Text)
+    input_kind: Mapped[str] = mapped_column(String(10))
+    created_at: Mapped[datetime] = timestamp()
+
+
+class TestCase(Base):
+    __tablename__ = "test_cases"
+    __table_args__ = (UniqueConstraint("test_set_id", "position"),)
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    test_set_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("test_sets.id", ondelete="CASCADE"))
+    position: Mapped[int] = mapped_column(Integer)
+    input_text: Mapped[str | None] = mapped_column(Text)
+    input_file: Mapped[str | None] = mapped_column(Text)
+    expected: Mapped[str | None] = mapped_column(Text)
+
+
+class Comparison(Base):
+    __tablename__ = "comparisons"
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    flow_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("flows.id"), index=True)
+    test_set_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("test_sets.id"), index=True)
+    version_a: Mapped[int] = mapped_column(Integer)
+    version_b: Mapped[int] = mapped_column(Integer)
+    output_block_id: Mapped[str] = mapped_column(Text)
+    scoring: Mapped[dict[str, str]] = mapped_column(JSONB)
+    status: Mapped[str] = mapped_column(String(20), default="running")
+    created_at: Mapped[datetime] = timestamp()
+    finished_at: Mapped[datetime | None] = timestamp(nullable=True)
+    summary: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
+
+
+class ComparisonItem(Base):
+    __tablename__ = "comparison_items"
+    __table_args__ = (UniqueConstraint("comparison_id", "case_id", "version"),)
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    comparison_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("comparisons.id"))
+    case_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("test_cases.id"))
+    version: Mapped[int] = mapped_column(Integer)
+    run_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("runs.id"), unique=True)
+    passed: Mapped[bool | None] = mapped_column(Boolean)
+    scored: Mapped[bool] = mapped_column(Boolean, default=False)
