@@ -25,7 +25,7 @@ from catalyflow.flowspec.model import FlowSpec
 from catalyflow.queue import JobQueue, get_queue
 from catalyflow.runner import persist, rawstore
 from catalyflow.runner.pipeline import channel, redis_client
-from catalyflow.uploads import SUPPORTED_EXTENSIONS, supported_filename
+from catalyflow.uploads import SUPPORTED_EXTENSIONS, stored_filename, supported_filename
 
 router = APIRouter(tags=["runs"])
 Session = Annotated[AsyncSession, Depends(get_session)]
@@ -163,7 +163,10 @@ async def start_runs(
         runs = []
         for filename, data in contents:
             run_id = uuid.uuid4()
-            target = get_settings().data_dir.resolve() / "uploads" / str(run_id) / filename
+            target = (
+                get_settings().data_dir.resolve() / "uploads" / str(run_id)
+                / stored_filename(filename)
+            )
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(data)
             run = persist.create_run(

@@ -89,3 +89,49 @@ async def test_migration_masks_existing_rows(db):
         assert await find_raw_pii(session, NEEDLES) == []
         run = (await session.scalars(select(Run).where(Run.id == run_id))).one()
     assert "[身分證字號_1]" in run.input_ref
+
+
+async def test_uploaded_filename_with_pii_is_not_stored(client, queue, db):
+    from tests.specs import parse_then_safety_spec
+
+    flow = (await client.post(
+        "/api/flows", json={"name": "f", "spec": parse_then_safety_spec()})).json()
+    files = {"files": ("王小明 0912345678 A123456789.pdf", b"%PDF-1.4 x", "application/pdf")}
+    response = await client.post(f"/api/flows/{flow['id']}/runs", files=files)
+    assert response.status_code == 201, response.text
+    run_id = uuid.UUID(response.json()["run_ids"][0])
+    async with db() as session:
+        run = await session.get(Run, run_id)
+        assert await find_raw_pii(session, NEEDLES) == []
+    assert run.input_ref.endswith("王小明 [手機號碼_1] [身分證字號_1].pdf")
+    assert os.path.isfile(run.input_ref)
+    listed = (await client.get("/api/runs")).text
+    assert all(needle not in listed for needle in NEEDLES)
+
+
+async def test_approval_instructions_and_force_reason_are_masked(client, queue, db, monkeypatch):
+    from catalyflow.db.models import Approval, VersionPromotion
+    from catalyflow.runner import confidence
+    from tests.api.test_approvals import approval_spec, paused_run
+    from tests.test_promotion import add_comparison, add_test_set, promote
+
+    async def low(*args, **kwargs):
+        return 10
+
+    monkeypatch.setattr(confidence, "score_confidence", low)
+    spec = approval_spec(instructions="有問題請打 0912345678 找 A123456789")
+    run_id, _ = await paused_run(client, spec)
+    flow_id = (await client.get("/api/flows")).json()[0]["id"]
+    await client.put(f"/api/flows/{flow_id}", json={"spec": spec})
+    test_set = await add_test_set(db, uuid.UUID(flow_id))
+    await add_comparison(db, uuid.UUID(flow_id), test_set, 1, 2, acc_b=0.5)
+    response = await promote(client, flow_id, 2, reason="客戶 A123456789 急件，電話 0912345678")
+    assert response.status_code == 200, response.text
+    async with db() as session:
+        # 流程定義是作者寫的設定（模型要照原文執行），只有複製到審核與上線紀錄的部分要遮罩
+        assert await find_raw_pii(session, NEEDLES) == ["flow_versions.spec"]
+        approval = (await session.scalars(select(Approval))).one()
+        promotion = (await session.scalars(
+            select(VersionPromotion).where(VersionPromotion.reason.is_not(None)))).one()
+    assert approval.instructions == "有問題請打 [手機號碼_1] 找 [身分證字號_1]"
+    assert promotion.reason == "客戶 [身分證字號_1] 急件，電話 [手機號碼_1]"
