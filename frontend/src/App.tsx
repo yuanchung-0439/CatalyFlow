@@ -1,5 +1,6 @@
 import { Route, Routes } from "react-router-dom";
 import { Layout } from "./components/Layout";
+import { ApprovalsPage } from "./pages/ApprovalsPage";
 import { BatchPage } from "./pages/BatchPage";
 import { EditorPage } from "./pages/EditorPage";
 import { FlowsPage } from "./pages/FlowsPage";
@@ -28,6 +29,7 @@ export function App() {
         <Route path="runs/:id" element={<RunDetailPage />} />
         <Route path="batches/:id" element={<BatchPage />} />
         <Route path="knowledge" element={<KnowledgePage />} />
+        <Route path="approvals" element={<ApprovalsPage />} />
         <Route path="*" element={<NotFound />} />
       </Route>
     </Routes>

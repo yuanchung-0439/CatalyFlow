@@ -400,3 +400,30 @@ mark, .pii-token { background: #FBE6AB; color: var(--ink); border-radius: 3px; p
 .toolbar .title .live-version { background: #E6F4F0; color: var(--port-tool); border-color: #8CCBB9; white-space: nowrap; }
 .force-fieldset { border: 1px solid var(--hair); border-radius: 8px; margin: 0; padding: 10px 14px 14px; min-width: 0; }
 .force-fieldset legend { padding: 0 6px; font-weight: 600; }
+
+/* 審核 */
+.actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.stack { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; }
+.panel-pad { padding: 20px 22px; }
+.panel-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+.panel-heading h2, .panel-pad p:last-child { margin: 0; }
+.table-scroll { overflow-x: auto; min-width: 0; max-width: 100%; }
+.table-scroll:focus-visible { outline-offset: -2px; }
+.table-scroll .table { min-width: 560px; }
+.form-stack { display: grid; gap: 14px; }
+.nav-count { margin-left: auto; min-width: 22px; text-align: center; padding: 0 5px; border-radius: 999px; background: var(--catalyst-soft); color: var(--catalyst); font-size: 12px; font-weight: 600; }
+.review-layout { display: grid; grid-template-columns: minmax(238px, 310px) minmax(0, 1fr); gap: 20px; align-items: start; }
+.review-list { padding: 10px; }
+#review-feedback { margin-bottom: 16px; }
+.review-list h2, .review-list .empty { padding: 0 10px; }
+.review-item { display: block; width: 100%; padding: 10px; background: none; border: 1px solid transparent; border-radius: 6px; text-align: left; cursor: pointer; }
+.review-item:hover { background: var(--slide); }
+.review-item[aria-current="true"] { background: var(--catalyst-soft); border-color: var(--catalyst); }
+.review-item + .review-item { margin-top: 4px; }
+.review-item b, .review-item .muted { display: block; }
+.review-item .score { color: var(--catalyst); font-weight: 600; }
+.review-output p { max-height: none; white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 720px) {
+  .review-layout { grid-template-columns: 1fr; }
+  .panel-pad { padding: 16px; }
+}

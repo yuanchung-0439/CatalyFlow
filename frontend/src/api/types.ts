@@ -164,6 +164,27 @@ export interface StartRunResult {
   run_ids: string[];
 }
 
+export type ApprovalStatus = "pending" | "approved" | "rejected" | "expired" | "cancelled";
+
+export interface Approval {
+  id: string;
+  run_id: string;
+  flow_id: string;
+  flow_name: string;
+  version: number;
+  block_id: string;
+  block_label: string;
+  status: ApprovalStatus;
+  content: string;
+  confidence: number | null;
+  instructions: string;
+  edited: boolean;
+  note: string | null;
+  created_at: string;
+  decided_at: string | null;
+  expires_at: string;
+}
+
 /** SSE 事件：先送 snapshot，之後是步驟事件，最後是 run_end。 */
 export type RunEvent =
   | { type: "snapshot"; status: RunStatus; error: string | null; steps: RunStep[] }

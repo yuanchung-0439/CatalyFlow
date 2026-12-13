@@ -1,4 +1,6 @@
 import type {
+  Approval,
+  ApprovalStatus,
   Batch,
   FlowDetail,
   FlowSpec,
@@ -126,6 +128,12 @@ export const api = {
       source.close();
     };
   },
+
+  listApprovals: (status?: ApprovalStatus) => request<Approval[]>(`/approvals${query({ status })}`),
+  approve: (id: string, decision: { content?: string; note?: string } = {}) =>
+    request<Approval>(`/approvals/${id}/approve`, json("POST", decision)),
+  reject: (id: string, decision: { note?: string } = {}) =>
+    request<Approval>(`/approvals/${id}/reject`, json("POST", decision)),
 
   listModels: () => request<{ models: string[] }>("/system/models").then((r) => r.models),
   ollamaStatus: () => request<OllamaStatus>("/system/ollama"),
