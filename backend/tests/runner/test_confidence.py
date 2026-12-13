@@ -21,23 +21,9 @@ async def test_score_uses_the_spike_prompt():
     assert generate.prompts == [SCORER.format(task="摘要", doc="原文", answer="回答")]
 
 
-@pytest.mark.parametrize(
-    ("answer", "expected"), [("100", 100), ("分數：150", 100), (" 0", 0), ("無法判斷", None)]
-)
-async def test_score_parses_the_first_integer(answer, expected):
-    assert await score_confidence("t", "s", "a", generate=FakeGenerate(answer)) == expected
-
-
 async def test_scorer_failure_means_no_score():
     generate = FakeGenerate(RuntimeError("Ollama 不在"))
     assert await score_confidence("t", "s", "a", generate=generate) is None
-
-
-async def test_long_source_is_truncated_and_marked():
-    generate = FakeGenerate("90")
-    await score_confidence("t", "字" * 9000, "a", generate=generate)
-    assert "字" * SOURCE_LIMIT + "（原文已截短）</原文>" in generate.prompts[0]
-    assert "字" * (SOURCE_LIMIT + 1) not in generate.prompts[0]
 
 
 @pytest.mark.parametrize(
@@ -63,3 +49,27 @@ async def test_real_scorer_separates_faithful_from_mismatched_answers():
     bad = await score_confidence(task, source, "本公司第三季營收成長百分之五。")
     assert good is not None and good >= 70
     assert bad is not None and bad < 70
+
+
+@pytest.mark.parametrize(
+    ("reply", "expected"),
+    [("85", 85), (" 90。", 90), ("100分", 100), ("0", 0),
+     ("-80", None), ("無法評估，原文只看到 100 字", None), ("150", None), ("八十", None)],
+)
+async def test_only_a_bare_score_counts(reply, expected):
+    async def generate(prompt):
+        return reply
+
+    assert await score_confidence("摘要", "原文", "回答", generate=generate) == expected
+
+
+async def test_truncated_source_goes_to_review_without_scoring():
+    calls = []
+
+    async def generate(prompt):
+        calls.append(prompt)
+        return "100"
+
+    long_source = "字" * (SOURCE_LIMIT + 1)
+    assert await score_confidence("摘要", long_source, "回答", generate=generate) is None
+    assert calls == []
