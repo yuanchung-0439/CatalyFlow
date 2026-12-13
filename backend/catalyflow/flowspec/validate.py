@@ -1,10 +1,11 @@
 import re
 from collections import Counter, defaultdict
 
+from croniter import croniter
+
 from catalyflow.flowspec.blocks import (
     BLOCKS,
     PORT_TYPE_LABELS,
-    SEGMENT_BOUNDARY_TYPES,
     SETTING_LABELS,
     START_TYPES,
     output_port_type,
@@ -12,9 +13,18 @@ from catalyflow.flowspec.blocks import (
 from catalyflow.flowspec.model import Block, BlockType, FlowSpec, ValidationIssue
 
 RESERVED_SEGMENT_PREFIX = re.compile(r"^seg\d")
+# 文件解析之後切段的位置在整個流程的入口附近，上游不能分岔；人工審核與安全檢查可以放在任何分支上
+SINGLE_PATH_TYPES = {BlockType.DOC_PARSE}
 SETTING_CHOICES = {
     BlockType.TOOL: ("tool_kind", ("calculator", "url_reader")),
     BlockType.CONDITION: ("mode", ("contains", "equals", "regex", "llm_judge")),
+    BlockType.APPROVAL: ("mode", ("low_confidence", "always")),
+    BlockType.SCHEDULE: ("kind", ("text", "file")),
+}
+# 積木 → 設定 → （最小值, 最大值）；值必須是整數
+INT_RANGES = {
+    BlockType.APPROVAL: {"threshold": (0, 100)},
+    BlockType.SCHEDULE: {"retries": (0, 5), "retry_base_seconds": (10, 3600)},
 }
 
 
@@ -41,17 +51,18 @@ def validate_flow(
 
     starts = [b for b in spec.blocks if b.type in START_TYPES]
     if not starts:
-        add(None, "missing_start", "流程需要一個起點：請加入「輸入」積木。")
+        add(None, "missing_start", "流程需要一個起點：請加入「輸入」或「排程觸發」積木。")
     elif len(starts) > 1:
-        add(None, "multiple_starts", "流程只能有一個起點，請保留一個「輸入」積木。")
+        add(None, "multiple_starts", "流程只能有一個起點，請保留一個「輸入」或「排程觸發」積木。")
     if not any(b.type == BlockType.OUTPUT for b in spec.blocks):
         add(None, "missing_output", "流程至少需要一個「輸出」積木。")
 
     for b in spec.blocks:
         definition = BLOCKS[b.type]
-        if definition.phase == 2:
-            add(b.id, "phase2_block", f"「{block_label(b)}」這個積木將在第二階段開放。")
-        for key in definition.required_settings:
+        required = list(definition.required_settings)
+        if b.type == BlockType.SCHEDULE and b.settings.get("kind") == "text":
+            required.append("text")
+        for key in required:
             if b.settings.get(key) in (None, ""):
                 label = SETTING_LABELS.get(key, key)
                 add(b.id, "missing_setting", f"「{block_label(b)}」缺少必填設定：{label}。")
@@ -65,6 +76,20 @@ def validate_flow(
                     "invalid_setting",
                     f"「{block_label(b)}」的{SETTING_LABELS[key]}不正確，"
                     f"請選擇{'、'.join(allowed)}。",
+                )
+        for key, (low, high) in INT_RANGES.get(b.type, {}).items():
+            value = b.settings.get(key)
+            if key in b.settings and (type(value) is not int or not low <= value <= high):
+                add(
+                    b.id, "invalid_setting",
+                    f"「{block_label(b)}」的{SETTING_LABELS[key]}必須是 {low} 到 {high} 的整數。",
+                )
+        cron = b.settings.get("cron")
+        if b.type == BlockType.SCHEDULE and cron not in (None, ""):
+            if not isinstance(cron, str) or not croniter.is_valid(cron):
+                add(
+                    b.id, "invalid_cron",
+                    f"排程時間「{cron}」不是有效的 cron 格式，例如每天 9 點是 0 9 * * *。",
                 )
         if b.type == BlockType.CONDITION and b.settings.get("mode") == "regex":
             try:
@@ -154,7 +179,7 @@ def validate_flow(
 
     reached = _reachable({b.id for b in spec.blocks if b.type in START_TYPES}, children)
     for b in spec.blocks:
-        needs_input = bool(BLOCKS[b.type].inputs) and BLOCKS[b.type].phase == 1
+        needs_input = bool(BLOCKS[b.type].inputs)
         already_reported = b.type == BlockType.OUTPUT and b.id not in link_targets
         if needs_input and not already_reported and b.id not in reached:
             add(
@@ -168,7 +193,7 @@ def validate_flow(
         return issues
 
     for b in spec.blocks:
-        if b.type in SEGMENT_BOUNDARY_TYPES and BLOCKS[b.type].phase == 1:
+        if b.type in SINGLE_PATH_TYPES:
             if not _is_single_path_boundary(b.id, parents, children):
                 add(
                     b.id,

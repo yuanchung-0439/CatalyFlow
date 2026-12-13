@@ -1,5 +1,5 @@
 from dataclasses import dataclass, field
-from typing import Any, Literal
+from typing import Any
 
 from catalyflow.flowspec.model import BlockType, PortType
 
@@ -11,7 +11,6 @@ class BlockDef:
     inputs: dict[str, PortType]
     outputs: dict[str, PortType]
     required_settings: list[str] = field(default_factory=list)
-    phase: Literal[1, 2] = 1
 
 
 T, D, X = PortType.TEXT, PortType.DOCUMENT, PortType.DATA
@@ -29,14 +28,13 @@ BLOCKS: dict[BlockType, BlockDef] = {
     BlockType.CONDITION: BlockDef(
         BlockType.CONDITION, "條件分支", {"in": T}, {"true": T, "false": T}, ["mode", "value"]
     ),
-    BlockType.APPROVAL: BlockDef(BlockType.APPROVAL, "人工審核", {"in": T}, {"out": T}, phase=2),
-    BlockType.SAFETY: BlockDef(BlockType.SAFETY, "安全檢查", {"in": T}, {"out": T}, phase=2),
-    BlockType.SCHEDULE: BlockDef(BlockType.SCHEDULE, "排程觸發", {}, {"out": T}, ["cron"], phase=2),
+    BlockType.APPROVAL: BlockDef(BlockType.APPROVAL, "人工審核", {"in": T}, {"out": T}),
+    BlockType.SAFETY: BlockDef(BlockType.SAFETY, "安全檢查", {"in": T}, {"out": T}),
+    BlockType.SCHEDULE: BlockDef(BlockType.SCHEDULE, "排程觸發", {}, {"out": T}, ["cron", "kind"]),
     BlockType.OUTPUT: BlockDef(BlockType.OUTPUT, "輸出", {"in": T}, {}),
 }
 
 START_TYPES = {BlockType.INPUT, BlockType.SCHEDULE}
-SEGMENT_BOUNDARY_TYPES = {BlockType.DOC_PARSE, BlockType.APPROVAL, BlockType.SAFETY}
 
 SETTING_LABELS = {
     "kind": "輸入類型",
@@ -47,13 +45,17 @@ SETTING_LABELS = {
     "mode": "條件方式",
     "value": "條件內容",
     "cron": "排程時間",
+    "text": "固定輸入文字",
+    "threshold": "信心門檻",
+    "retries": "重試次數",
+    "retry_base_seconds": "重試間隔秒數",
 }
 
 PORT_TYPE_LABELS = {PortType.TEXT: "文字", PortType.DOCUMENT: "文件", PortType.DATA: "工具"}
 
 
 def output_port_type(block_type: BlockType, port: str, settings: dict[str, Any]) -> PortType | None:
-    """輸入積木的輸出型別取決於設定：kind=file 時輸出文件。"""
-    if block_type == BlockType.INPUT and port == "out":
+    """輸入與排程積木的輸出型別取決於設定：kind=file 時輸出文件。"""
+    if block_type in START_TYPES and port == "out":
         return PortType.DOCUMENT if settings.get("kind") == "file" else PortType.TEXT
     return BLOCKS[block_type].outputs.get(port)

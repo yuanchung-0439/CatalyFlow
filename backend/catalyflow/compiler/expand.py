@@ -137,7 +137,7 @@ def _prompt_node(node_id: str, position: dict[str, float], template: str) -> dic
 def expand_block(block: Block, ctx: CompileContext) -> Expansion:
     s, pos, bid = block.settings, block.position, block.id
     match block.type:
-        case BlockType.INPUT:
+        case BlockType.INPUT | BlockType.SCHEDULE:
             chat = make_node(f"{bid}__chat", "ChatInput", pos)
             return Expansion([chat], [], {}, {"out": (chat["id"], "message")})
         case BlockType.OUTPUT:

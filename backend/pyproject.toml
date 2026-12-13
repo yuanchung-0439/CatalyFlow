@@ -23,6 +23,7 @@ dependencies = [
     # 文件解析（docling）需要；容器內只用 CPU 版，模型推論交給 Ollama
     "torch>=2.4",
     "torchvision>=0.19",
+    "croniter>=7.0.0",
 ]
 
 [dependency-groups]
@@ -31,6 +32,7 @@ dev = [
     "pytest-asyncio>=0.24",
     "ruff>=0.6",
     "mypy>=1.11",
+    "types-croniter>=6.2.4.20261122",
 ]
 
 [build-system]

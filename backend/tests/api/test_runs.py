@@ -255,3 +255,14 @@ async def test_events_stream_recovers_when_redis_run_end_is_missing(
         ],
     }
     assert end == {"type": "run_end", "status": status, "error": error}
+
+
+async def test_file_schedule_flow_rejects_text_runs(client, queue):
+    from tests.specs import block, link
+    spec = {"format_version": 1,
+            "blocks": [block("in", "schedule", cron="0 9 * * *", kind="file"),
+                       block("dp", "doc_parse"), block("out", "output")],
+            "links": [link("in", "dp"), link("dp", "out")]}
+    flow_id = await create_flow(client, spec)
+    response = await client.post(f"/api/flows/{flow_id}/runs", json={"text": "你好"})
+    assert response.status_code == 400 and "上傳檔案" in response.json()["detail"]

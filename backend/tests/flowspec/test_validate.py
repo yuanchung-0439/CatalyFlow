@@ -177,12 +177,80 @@ def test_agent_missing_model_points_to_block():
     assert "模型" in issues[0].message and "摘要 Agent" in issues[0].message
 
 
-def test_phase2_block_rejected():
+def test_phase2_blocks_are_accepted():
     s = basic_flow()
     s.blocks.append(block("ap", "approval"))
+    s.blocks.append(block("sf", "safety"))
+    s.links = [link("in", "ag"), link("ag", "sf"), link("sf", "ap"), link("ap", "out")]
+    assert validate_flow(s) == []
+
+
+def schedule_flow(**settings):
+    s = basic_flow()
+    defaults = {"cron": "0 9 * * *", "kind": "text", "text": "今日摘要"}
+    s.blocks[0] = block("in", "schedule", **(defaults | settings))
+    return s
+
+
+def test_schedule_start_is_valid():
+    assert validate_flow(schedule_flow()) == []
+
+
+def test_invalid_cron():
+    issues = [i for i in validate_flow(schedule_flow(cron="every day")) if i.code == "invalid_cron"]
+    assert issues and issues[0].block_id == "in"
+    assert "every day" in issues[0].message and "0 9 * * *" in issues[0].message
+
+
+def test_text_schedule_requires_text():
+    issues = validate_flow(schedule_flow(text=""))
+    assert [(i.block_id, i.code) for i in issues] == [("in", "missing_setting")]
+
+
+@pytest.mark.parametrize("settings", [{"retries": 9}, {"retries": -1}, {"retries": "3"},
+                                      {"retry_base_seconds": 5}, {"kind": "csv"}])
+def test_invalid_schedule_settings(settings):
+    assert "invalid_setting" in codes(validate_flow(schedule_flow(**settings)))
+
+
+def test_file_schedule_outputs_a_document():
+    s = spec(
+        [block("in", "schedule", cron="*/5 * * * *", kind="file"), block("dp", "doc_parse"),
+         block("out", "output")],
+        [link("in", "dp"), link("dp", "out")],
+    )
+    assert validate_flow(s) == []
+
+
+@pytest.mark.parametrize("settings", [{"threshold": 150}, {"threshold": -1}, {"threshold": "70"},
+                                      {"mode": "sometimes"}])
+def test_invalid_approval_settings(settings):
+    s = basic_flow()
+    s.blocks.append(block("ap", "approval", **settings))
     s.links = [link("in", "ag"), link("ag", "ap"), link("ap", "out")]
-    issues = [i for i in validate_flow(s) if i.code == "phase2_block"]
-    assert issues and "這個積木將在第二階段開放" in issues[0].message
+    assert "invalid_setting" in codes(validate_flow(s))
+
+
+def test_approval_on_a_branch_is_allowed():
+    s = spec(
+        [
+            block("in", "input", kind="file"),
+            block("dp", "doc_parse"),
+            block("a1", "agent", instructions="x", model="m"),
+            block("ap", "approval"),
+            block("o1", "output"),
+            block("a2", "agent", instructions="y", model="m"),
+            block("o2", "output"),
+        ],
+        [link("in", "dp"), link("dp", "a1"), link("a1", "ap"), link("ap", "o1"),
+         link("dp", "a2"), link("a2", "o2")],
+    )
+    assert validate_flow(s) == []
+
+
+def test_missing_start_mentions_schedule():
+    issues = validate_flow(spec([block("out", "output")], []))
+    assert any(i.code == "missing_start" and "排程觸發" in i.message for i in issues)
 
 
 def test_doc_parse_after_fan_out_is_a_segment_boundary_error():

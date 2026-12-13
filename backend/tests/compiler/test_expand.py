@@ -143,3 +143,10 @@ def test_node_ids_deterministic():
     second = [n["id"] for n in expand_block(block, CTX).nodes]
     assert first == second
     assert all(block_id_of(i) == "b9" for i in first)
+
+
+def test_schedule_block_expands_like_input():
+    block = blk("in", "schedule", cron="0 9 * * *", kind="text", text="今日摘要")
+    expansion = expand_block(block, CTX)
+    assert [n["data"]["type"] for n in expansion.nodes] == ["ChatInput"]
+    assert expansion.exits == {"out": ("in__chat", "message")}

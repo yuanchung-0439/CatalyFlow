@@ -18,7 +18,8 @@ from catalyflow.api.flows import require_flow, require_version
 from catalyflow.config import get_settings
 from catalyflow.db.models import Batch, Flow, FlowVersion, Run, RunOutput, RunStep
 from catalyflow.db.session import get_session, session_factory
-from catalyflow.flowspec.model import BlockType, FlowSpec
+from catalyflow.flowspec.blocks import START_TYPES
+from catalyflow.flowspec.model import FlowSpec
 from catalyflow.queue import JobQueue, get_queue
 from catalyflow.runner import persist
 from catalyflow.runner.pipeline import channel, redis_client
@@ -94,7 +95,7 @@ def summary(run: Run, flow: Flow, version: FlowVersion) -> RunSummary:
 
 
 def start_kind(spec: FlowSpec) -> str:
-    start = next(b for b in spec.blocks if b.type == BlockType.INPUT)
+    start = next(b for b in spec.blocks if b.type in START_TYPES)
     return str(start.settings.get("kind", "text"))
 
 

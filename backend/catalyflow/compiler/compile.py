@@ -48,7 +48,7 @@ def compile_flow(spec: FlowSpec, ctx: CompileContext) -> CompiledFlow:
 
 
 def _expandable(block_type: BlockType) -> bool:
-    return block_type not in {BlockType.APPROVAL, BlockType.SAFETY, BlockType.SCHEDULE}
+    return block_type not in {BlockType.APPROVAL, BlockType.SAFETY}
 
 
 def _compile_segment(
