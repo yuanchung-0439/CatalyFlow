@@ -8,7 +8,10 @@ import pytest
         ("exact", "不合格", "合格", False),
         ("contains", "結果：合格。", "  合格\n", True),
         ("contains", "結果：退件。", "合格", False),
-        ("exact", "Email 是 flow@example.com", "Email 是 [Email_1]", True),
+        ("exact", "flow@example.com", "other@example.com", False),
+        ("exact", "flow@example.com", "flow@example.com", True),
+        ("contains", "Email 是 flow@example.com", "other@example.com", False),
+        ("contains", "Email 是 flow@example.com", "flow@example.com", True),
     ],
 )
 def test_score_text(mode, output, expected, passed):
@@ -18,12 +21,12 @@ def test_score_text(mode, output, expected, passed):
 
 
 @pytest.mark.parametrize(("answer", "passed"), [("是，符合", True), ("否", False)])
-def test_score_judge_receives_trimmed_and_masked_text(answer, passed):
+def test_score_judge_receives_trimmed_originals(answer, passed):
     from catalyflow.testing.scoring import score_output
 
     def judge(output, expected):
-        assert output == "聯絡 [Email_1]"
-        assert expected == "提供 [手機號碼_1]"
+        assert output == "聯絡 flow@example.com"
+        assert expected == "提供 0912-345-678"
         return answer
 
     assert score_output(

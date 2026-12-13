@@ -304,7 +304,10 @@ async def get_comparison(comparison_id: uuid.UUID, session: Session) -> Comparis
             run_id=run.id, status=run.status, output=output, passed=item.passed,
             elapsed_ms=compare.elapsed_ms(run.started_at, run.finished_at),
         )
-        if item.passed is not None or (case.expected is None and run.status == "done"):
+        if (
+            item.scored or item.passed is not None
+            or (case.expected is None and run.status == "done")
+        ):
             scored += 1
     items = []
     for case, sides in by_case.values():

@@ -1,7 +1,7 @@
 import asyncio
 import logging
 import uuid
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from datetime import datetime
 from functools import partial
 from statistics import mean
@@ -9,6 +9,7 @@ from statistics import mean
 from sqlalchemy import ColumnElement, and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from catalyflow.compiler.compile import CompiledSegment
 from catalyflow.compiler.expand import JUDGE_MODEL
 from catalyflow.db.models import (
     Comparison,
@@ -22,10 +23,13 @@ from catalyflow.db.models import (
 from catalyflow.db.session import session_factory
 from catalyflow.queue import JobQueue, get_queue
 from catalyflow.runner import persist, rawstore
+from catalyflow.runner.segment_runner import OnEvent, SegmentResult
+from catalyflow.safety.pii import PII_TOKEN
 from catalyflow.testing import scoring, testsets
 
 logger = logging.getLogger(__name__)
 QUEUE_ERROR = "無法將測試排入執行佇列，請確認 Redis 正在執行後重新比較。"
+SegmentRunner = Callable[[CompiledSegment, str, OnEvent], Awaitable[SegmentResult]]
 
 
 class ComparisonUnavailable(Exception):
@@ -111,8 +115,6 @@ async def create_comparison(
 async def settle_unqueued(
     session: AsyncSession, comparison_id: uuid.UUID, run_ids: list[uuid.UUID],
 ) -> None:
-    comparison = await session.get(Comparison, comparison_id, with_for_update=True)
-    assert comparison is not None
     await persist.fail_queued_runs(session, run_ids, QUEUE_ERROR)
     failed = list((await session.execute(
         select(ComparisonItem, TestCase.expected)
@@ -120,13 +122,47 @@ async def settle_unqueued(
         .join(TestCase, TestCase.id == ComparisonItem.case_id)
         .where(ComparisonItem.run_id.in_(run_ids), Run.status == "failed",
                ComparisonItem.passed.is_(None))
+        .with_for_update(of=ComparisonItem)
     )).all())
     for item, expected in failed:
         persist.write_comparison_item(session, item, passed=False, scored=expected is not None)
     await session.flush()
+    comparison = await session.get(Comparison, comparison_id, with_for_update=True)
+    assert comparison is not None
     await finish_if_scored(session, comparison)
     await session.commit()
     await purge_inputs([item.run_id for item, _ in failed])
+
+
+async def comparison_runner(run_id: uuid.UUID, runner: SegmentRunner) -> SegmentRunner:
+    """在積木輸出寫入資料庫前，暫存指定輸出的原文供評分使用。"""
+    async with session_factory()() as session:
+        output_id = await session.scalar(
+            select(Comparison.output_block_id)
+            .join(ComparisonItem, ComparisonItem.comparison_id == Comparison.id)
+            .join(Run, Run.id == ComparisonItem.run_id)
+            .join(TestCase, TestCase.id == ComparisonItem.case_id)
+            .where(
+                Run.id == run_id, Run.trigger == "test", Comparison.status == "running",
+                TestCase.expected.is_not(None),
+            )
+        )
+    if output_id is None:
+        return runner
+
+    async def run_and_capture(
+        segment: CompiledSegment, text: str, on_event: OnEvent,
+    ) -> SegmentResult:
+        result = await runner(segment, text, on_event)
+        output = result.outputs.get(output_id)
+        if output is not None:
+            try:
+                await rawstore.put_comparison_output(run_id, output)
+            except Exception as exc:
+                logger.warning("無法暫存測試執行 %s 的原始輸出（%s）", run_id, type(exc).__name__)
+        return result
+
+    return run_and_capture
 
 
 async def on_run_finished(run_id: uuid.UUID) -> None:
@@ -154,54 +190,67 @@ def output_join() -> ColumnElement[bool]:
 
 
 async def score_comparison_item(item_id: uuid.UUID) -> None:
-    sessions = session_factory()
-    async with sessions() as session:
+    async with session_factory()() as session:
         row = (await session.execute(
-            select(ComparisonItem, Comparison, Run.status, TestCase, RunOutput.content)
+            select(ComparisonItem, Comparison, Run.status, TestCase)
             .join(Comparison, Comparison.id == ComparisonItem.comparison_id)
             .join(Run, Run.id == ComparisonItem.run_id)
             .join(TestCase, TestCase.id == ComparisonItem.case_id)
-            .outerjoin(RunOutput, output_join())
             .where(ComparisonItem.id == item_id)
+            .with_for_update(of=ComparisonItem)
         )).one_or_none()
-    if row is None:
-        return
-    item, comparison, status, case, output = row
-    if item.passed is not None or comparison.status == "done":
-        return
-    if status not in persist.TERMINAL_RUNS:
-        return
-    expected = case.expected
-    passed: bool | None = False
-    if status == "done":
-        passed = None if expected is None else await evaluate(comparison, case, output, expected)
-
-    async with sessions() as session:
-        locked = await session.get(Comparison, comparison.id, with_for_update=True)
-        assert locked is not None
-        current = await session.get(ComparisonItem, item_id)
-        assert current is not None
-        if locked.status == "done" or current.passed is not None:
+        if row is None:
             return
-        if passed is not None:
-            persist.write_comparison_item(
-                session, current, passed=passed, scored=expected is not None
-            )
-            await session.flush()
+        item, comparison, status, case = row
+        if item.scored or item.passed is not None or comparison.status == "done":
+            return
+        if status not in persist.TERMINAL_RUNS:
+            return
+        output = None
+        if case.expected is not None:
+            try:
+                output = await rawstore.take_comparison_output(item.run_id)
+            except Exception as exc:
+                logger.warning(
+                    "無法讀取測試執行 %s 的原始輸出（%s）", item.run_id, type(exc).__name__,
+                )
+        passed = await evaluate(comparison, case, output) if status == "done" else False
+        persist.write_comparison_item(
+            session, item, passed=passed, scored=case.expected is not None,
+        )
+        await session.flush()
+        locked = await session.get(
+            Comparison, comparison.id, with_for_update=True, populate_existing=True,
+        )
+        assert locked is not None
         await finish_if_scored(session, locked)
         await session.commit()
 
 
 async def evaluate(
-    comparison: Comparison, case: TestCase, output: str | None, expected: str,
-) -> bool:
-    if output is None:
-        return False
+    comparison: Comparison, case: TestCase, output: str | None,
+) -> bool | None:
+    expected = case.expected
+    if output is None or expected is None:
+        return None
+    question = case.input_text or case.input_file or ""
+    try:
+        originals = await asyncio.to_thread(testsets.load_originals, case.test_set_id)
+        if originals is not None:
+            original = originals[case.position - 1]
+            question, expected = original.input, original.expected
+        elif PII_TOKEN.search(expected) or PII_TOKEN.search(question):
+            return None
+    except (OSError, ValueError, IndexError, TypeError) as exc:
+        logger.warning("無法讀取案例 %s 的原始資料（%s）", case.id, type(exc).__name__)
+        return None
+    if expected is None:
+        return None
     mode = comparison.scoring["mode"]
     if mode != "judge":
         return scoring.score_output(mode, output, expected)
     judge = partial(
-        scoring.judge_answer, question=case.input_text or case.input_file or "",
+        scoring.judge_answer, question=question,
         model=comparison.scoring.get("judge_model", JUDGE_MODEL),
     )
     try:
@@ -209,7 +258,7 @@ async def evaluate(
     except Exception as exc:
         logger.warning("比較 %s 的案例 %s 評審失敗，請確認 Ollama 和評審模型後重新比較（%s）",
                        comparison.id, case.id, type(exc).__name__)
-        return False
+        return None
 
 
 async def finish_if_scored(session: AsyncSession, comparison: Comparison) -> None:
@@ -221,6 +270,7 @@ async def finish_if_scored(session: AsyncSession, comparison: Comparison) -> Non
         .join(Run, Run.id == ComparisonItem.run_id)
         .join(TestCase, TestCase.id == ComparisonItem.case_id)
         .where(ComparisonItem.comparison_id == comparison.id, ComparisonItem.passed.is_(None),
+               ComparisonItem.scored.is_(False),
                or_(Run.status != "done", TestCase.expected.is_not(None)))
         .limit(1)
     )
@@ -256,7 +306,7 @@ def elapsed_ms(start: datetime | None, end: datetime | None) -> int | None:
 
 def version_stats(items: list[tuple[ComparisonItem, int | None]]) -> dict[str, int | float]:
     times = [ms for _, ms in items if ms is not None]
-    scored = sum(item.scored for item, _ in items)
+    scored = sum(item.scored and item.passed is not None for item, _ in items)
     passed = sum(item.scored and item.passed is True for item, _ in items)
     return {"accuracy": passed / scored if scored else 0, "avg_ms": mean(times) if times else 0,
             "passed": passed, "scored": scored}

@@ -6,10 +6,10 @@ from pathlib import Path
 import pytest
 from sqlalchemy import select
 
+from catalyflow import worker
 from catalyflow.db.models import FlowVersion, Run
 from catalyflow.runner import rawstore
 from catalyflow.runner.events import StepEvent, StepStatus
-from catalyflow.runner.pipeline import execute_run
 from catalyflow.runner.segment_runner import SegmentResult
 from catalyflow.testing.testsets import test_set_directory as dataset_directory
 from tests.pii_scan import find_raw_pii
@@ -68,7 +68,8 @@ async def execute_comparison_runs(db, queue, monkeypatch, run_case):
             await on_event(StepEvent("out", StepStatus.DONE, output=result, elapsed_ms=5))
             return SegmentResult(outputs={"out": result})
 
-        await execute_run(run_id, runner=runner)
+        monkeypatch.setattr(worker, "run_segment", runner)
+        await worker.execute_run_job({}, raw_id)
         assert await rawstore.get_input(run_id) is None
     assert len(queue.jobs) == len(execute_jobs)
     assert all(job == "score_comparison_item" for job, _ in queue.jobs)
@@ -77,7 +78,7 @@ async def execute_comparison_runs(db, queue, monkeypatch, run_case):
 async def score_jobs(queue):
     from catalyflow.worker import score_comparison_item_job
 
-    await asyncio.gather(*(score_comparison_item_job({}, item) for _, item in queue.jobs))
+    await asyncio.gather(*(score_comparison_item_job({}, item) for _, item in queue.jobs * 2))
     await score_comparison_item_job({}, queue.jobs[0][1])
 
 
@@ -187,6 +188,32 @@ async def test_comparison_never_persists_raw_execution_pii(
         assert all(value not in path.name for value in pii)
 
 
+@pytest.mark.parametrize(("mode", "prefix"), [("exact", ""), ("contains", "地址：")])
+async def test_comparison_scores_original_email_and_deletes_it(
+    client, db, queue, monkeypatch, mode, prefix,
+):
+    flow_id = await two_versions(client)
+    expected = "a@example.com"
+    test_set_id = await upload(client, flow_id, [{"input": "聯絡方式", "expected": expected}])
+    response = await start_comparison(client, flow_id, test_set_id, scoring={"mode": mode})
+    assert response.status_code == 201, response.text
+    run_ids = [uuid.UUID(raw_id) for _, raw_id in queue.jobs]
+    await execute_comparison_runs(
+        db, queue, monkeypatch,
+        lambda version, text: prefix + (expected if version == 1 else "b@example.com"),
+    )
+    for run_id in run_ids:
+        assert await rawstore.redis_client().ttl(rawstore.comparison_output_key(run_id)) > 0
+    await score_jobs(queue)
+    detail = (await client.get(f"/api/comparisons/{response.json()['id']}")).json()
+    [row] = detail["items"]
+    assert row["a"]["passed"] is True and row["b"]["passed"] is False
+    assert row["a"]["output"] == row["b"]["output"] == prefix + "[Email_1]"
+    assert detail["summary"]["regressions"] == 1
+    for run_id in run_ids:
+        assert not await rawstore.redis_client().exists(rawstore.comparison_output_key(run_id))
+
+
 async def test_comparison_settles_unqueued_runs_after_queue_failure(client, db, queue, monkeypatch):
     flow_id = await two_versions(client)
     test_set_id = await upload(client, flow_id, [{"input": "甲", "expected": "甲"}])
@@ -217,22 +244,22 @@ async def test_comparison_judge_counts_improvements(client, db, queue, monkeypat
     from catalyflow.testing import scoring
 
     def judge(output, expected, *, question, model):
-        assert question == "需要哪些資料？"
-        assert expected == "請留下 [Email_1]"
+        assert question == "請聯絡 sender@example.com"
+        assert expected == "請留下 testing@example.com"
         assert model == "評審模型:測試"
-        return "是，符合" if output == "請提供電子郵件" else "否"
+        return "是，符合" if output == "請提供 testing@example.com" else "否"
 
     monkeypatch.setattr(scoring, "judge_answer", judge)
     flow_id = await two_versions(client)
     test_set_id = await upload(client, flow_id, [
-        {"input": "需要哪些資料？", "expected": "請留下 testing@example.com"},
+        {"input": "請聯絡 sender@example.com", "expected": "請留下 testing@example.com"},
     ])
     response = await start_comparison(
         client, flow_id, test_set_id, scoring={"mode": "judge", "judge_model": "評審模型:測試"},
     )
     assert response.status_code == 201, response.text
     def run_case(version, text):
-        return "請提供電子郵件" if version == 2 else "錯誤答案"
+        return "請提供 testing@example.com" if version == 2 else "錯誤答案"
 
     await execute_comparison_runs(db, queue, monkeypatch, run_case)
     await score_jobs(queue)

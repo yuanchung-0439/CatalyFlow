@@ -8,16 +8,19 @@ from catalyflow.db.models import utcnow
 from catalyflow.kb.ingest import ingest_document
 from catalyflow.queue import redis_settings
 from catalyflow.runner.pipeline import execute_run, resume_approved
+from catalyflow.runner.segment_runner import run_segment
 from catalyflow.scheduler import fire_due_schedules
-from catalyflow.testing.compare import score_comparison_item
+from catalyflow.testing.compare import comparison_runner, score_comparison_item
 
 
 async def execute_run_job(ctx: dict[str, Any], run_id: str) -> None:
-    await execute_run(uuid.UUID(run_id))
+    run_uuid = uuid.UUID(run_id)
+    await execute_run(run_uuid, runner=await comparison_runner(run_uuid, run_segment))
 
 
 async def resume_run_job(ctx: dict[str, Any], run_id: str, block_id: str) -> None:
-    await resume_approved(uuid.UUID(run_id), block_id)
+    run_uuid = uuid.UUID(run_id)
+    await resume_approved(run_uuid, block_id, runner=await comparison_runner(run_uuid, run_segment))
 
 
 async def ingest_document_job(ctx: dict[str, Any], kb_id: str, doc_id: str, path: str) -> int:
