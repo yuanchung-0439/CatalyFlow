@@ -10,9 +10,10 @@ from catalyflow.audit import record_audit
 from catalyflow.db.models import FlowVersion, Run
 from catalyflow.db.session import session_factory
 from catalyflow.flowspec.model import Block, BlockType
+from catalyflow.runner import confidence, persist, rawstore
 from catalyflow.safety import guard
 from catalyflow.safety.guard import GUARD_MODEL, GuardUnavailable
-from catalyflow.safety.pii import mask_pii
+from catalyflow.safety.pii import mask_pii, mask_with_originals
 
 
 @dataclass
@@ -20,6 +21,15 @@ class BoundaryOutcome:
     action: Literal["continue", "pause", "block", "fail"]
     text: str | None = None  # 繼續時交給下一段的文字；None 表示原樣交出
     reason: str | None = None  # 攔下或失敗的原因（會顯示給使用者）
+    note: str | None = None  # 閘道積木步驟要顯示的說明，例如「信心 85，自動放行」
+
+
+@dataclass
+class Upstream:
+    """送進人工審核的是 Agent 的回答時，評分需要的任務與原文。"""
+
+    instructions: str
+    source: str
 
 
 async def check_run_input(
@@ -29,8 +39,12 @@ async def check_run_input(
     return await _check(run_id, block_id, "文字輸入", text) or BoundaryOutcome("continue")
 
 
-async def handle_boundary(run_id: uuid.UUID, block: Block, text: str) -> BoundaryOutcome:
+async def handle_boundary(
+    run_id: uuid.UUID, block: Block, text: str, *, upstream: Upstream | None = None
+) -> BoundaryOutcome:
     """文件解析之後、人工審核與安全檢查積木的處理。"""
+    if block.type == BlockType.APPROVAL:
+        return await _approval(run_id, block, text, upstream)
     if block.type == BlockType.DOC_PARSE:
         return await _check(run_id, block.id, "文件解析後的文字", text) or BoundaryOutcome(
             "continue"
@@ -43,6 +57,24 @@ async def handle_boundary(run_id: uuid.UUID, block: Block, text: str) -> Boundar
         if block.settings.get("mask_pii") is True:
             return BoundaryOutcome("continue", text=mask_pii(text))
     return BoundaryOutcome("continue")
+
+
+async def _approval(
+    run_id: uuid.UUID, block: Block, text: str, upstream: Upstream | None
+) -> BoundaryOutcome:
+    score = None
+    if upstream is not None:
+        score = await confidence.score_confidence(upstream.instructions, upstream.source, text)
+    if not confidence.needs_review(block.settings, score):
+        return BoundaryOutcome("continue", note=f"信心 {score}，自動放行")
+    masked, originals = mask_with_originals(text)
+    await rawstore.put_pending(run_id, block.id, text, originals)
+    async with session_factory()() as session:
+        persist.create_approval(
+            session, run_id, block.id, masked, score, str(block.settings.get("instructions", ""))
+        )
+        await session.commit()
+    return BoundaryOutcome("pause")
 
 
 async def _check(

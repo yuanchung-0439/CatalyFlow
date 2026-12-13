@@ -18,6 +18,7 @@ async def test_take_pending_reads_once():
     originals = {"[身分證字號_1]": "A123456789"}
     await rawstore.put_pending(run_id, "ap", "待審原文 A123456789", originals)
     assert await rawstore.has_pending(run_id, "ap")
+    assert await rawstore.peek_pending(run_id, "ap") == ("待審原文 A123456789", originals)
     assert await rawstore.take_pending(run_id, "ap") == ("待審原文 A123456789", originals)
     assert await rawstore.take_pending(run_id, "ap") is None
     assert not await rawstore.has_pending(run_id, "ap")

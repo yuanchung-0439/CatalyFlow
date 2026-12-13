@@ -9,7 +9,7 @@ from typing import Any
 import httpx
 from redis.asyncio import Redis
 
-from catalyflow.compiler.compile import CompileError, compile_flow
+from catalyflow.compiler.compile import CompiledSegment, CompileError, compile_flow
 from catalyflow.compiler.expand import EMBEDDING_MODEL, JUDGE_MODEL
 from catalyflow.compiler.segment import GATES
 from catalyflow.config import get_settings
@@ -20,6 +20,7 @@ from catalyflow.flowspec.blocks import START_TYPES
 from catalyflow.flowspec.model import Block, BlockType, FlowSpec
 from catalyflow.ollama import list_models, with_default_tag
 from catalyflow.runner import boundaries, persist, rawstore
+from catalyflow.runner.boundaries import Upstream
 from catalyflow.runner.events import StepEvent, StepStatus
 from catalyflow.runner.segment_runner import SegmentResult, humanize_error, run_segment
 from catalyflow.safety.guard import GUARD_MODEL
@@ -101,6 +102,97 @@ async def resume_run(
     await _drive(run_id, (gate_id, text), runner, publish)
 
 
+def expired_message() -> str:
+    hours = get_settings().approval_ttl_hours
+    return f"等待審核超過 {hours} 小時，原文已依規定刪除，請重新執行。"
+
+
+async def resume_approved(
+    run_id: uuid.UUID,
+    gate_id: str,
+    *,
+    runner: Any = run_segment,
+    publish: Publish = redis_publish,
+) -> None:
+    """arq 任務 resume_run：取出核准後要往下傳的原文並續跑；原文已不在時讓執行失敗。"""
+    async with session_factory()() as session:
+        run = await session.get(Run, run_id)
+        if run is None or run.status in persist.TERMINAL_RUNS:
+            logger.info("執行 %s 已結束，不再續跑 %s", run_id, gate_id)
+            return
+    taken = await rawstore.take_pending(run_id, gate_id)
+    if taken is None:
+        await abort_run(
+            run_id, gate_id, StepStatus.FAILED, "failed", expired_message(), publish=publish
+        )
+        return
+    await resume_run(run_id, gate_id, taken[0], runner=runner, publish=publish)
+
+
+async def abort_run(
+    run_id: uuid.UUID,
+    block_id: str,
+    step_status: StepStatus,
+    run_status: str,
+    message: str,
+    *,
+    publish: Publish = redis_publish,
+) -> None:
+    """在流程之外結束一筆執行（審核退回、原文過期）：標記積木、其餘未經過、刪除原文。"""
+    async with session_factory()() as session:
+        run = await session.get(Run, run_id)
+        assert run is not None
+        version = await session.get(FlowVersion, run.flow_version_id)
+        assert version is not None
+        all_blocks = [b["id"] for b in version.spec.get("blocks", [])]
+    await _settle(
+        run_id,
+        run_status,
+        message,
+        publish,
+        step=StepEvent(block_id, step_status, error=message),
+        skip=all_blocks,
+    )
+
+
+async def _publish_safely(publish: Publish, run_id: uuid.UUID, message: dict[str, Any]) -> None:
+    try:
+        await publish(run_id, message)
+    except Exception as exc:
+        logger.warning("執行 %s 的 Redis 事件發布失敗（%s）", run_id, type(exc).__name__)
+
+
+async def _settle(
+    run_id: uuid.UUID,
+    status: str,
+    error: str | None,
+    publish: Publish,
+    *,
+    step: StepEvent | None = None,
+    skip: list[str] | None = None,
+) -> None:
+    """寫入執行狀態；結束時把沒走到的積木標為未經過、取消其他審核、刪除 Redis 原文。"""
+    messages: list[dict[str, Any]] = []
+    async with session_factory()() as session:
+        if step is not None:
+            messages.append(await persist.record_step(session, run_id, step))
+        if skip:
+            messages += await persist.mark_skipped(session, run_id, skip)
+        if status in persist.TERMINAL_RUNS:
+            await persist.cancel_pending_approvals(session, run_id)
+        end = await persist.mark_run(session, run_id, status, error)
+        await session.commit()
+    if status in persist.TERMINAL_RUNS:
+        try:
+            await rawstore.purge(run_id)
+        except Exception as exc:
+            logger.warning("無法刪除執行 %s 暫存的原文（%s）", run_id, type(exc).__name__)
+    if end is not None:
+        messages.append(end)
+    for message in messages:
+        await _publish_safely(publish, run_id, message)
+
+
 class _Stop(Exception):
     """執行已經以某個狀態結束（已寫入資料庫），不再處理後面的工作。"""
 
@@ -109,35 +201,18 @@ async def _drive(
     run_id: uuid.UUID, resume: tuple[str, str] | None, runner: Any, publish: Publish
 ) -> None:
     sessions = session_factory()
-
-    async def publish_event(message: dict[str, Any]) -> None:
-        try:
-            await publish(run_id, message)
-        except Exception as exc:
-            logger.warning("執行 %s 的 Redis 事件發布失敗（%s）", run_id, type(exc).__name__)
+    seen: dict[str, str] = {}  # 這次執行各積木的完整輸出，只留在記憶體，供信心評分取得原文
 
     async def on_event(event: StepEvent) -> None:
+        if event.status == StepStatus.DONE and event.output is not None:
+            seen[event.block_id] = event.output
         async with sessions() as session:
             message = await persist.record_step(session, run_id, event)
             await session.commit()
-        await publish_event(message)
+        await _publish_safely(publish, run_id, message)
 
     async def finish(status: str, error: str | None = None, skip: list[str] | None = None) -> None:
-        messages: list[dict[str, Any]] = []
-        async with sessions() as session:
-            if skip:
-                messages += await persist.mark_skipped(session, run_id, skip)
-            end = await persist.mark_run(session, run_id, status, error)
-            await session.commit()
-        if status in persist.TERMINAL_RUNS:
-            try:
-                await rawstore.purge(run_id)
-            except Exception as exc:
-                logger.warning("無法刪除執行 %s 暫存的原文（%s）", run_id, type(exc).__name__)
-        if end is not None:
-            messages.append(end)
-        for message in messages:
-            await publish_event(message)
+        await _settle(run_id, status, error, publish, skip=skip)
 
     async def stop(block_id: str, status: StepStatus, reason: str, all_blocks: list[str]) -> None:
         await on_event(StepEvent(block_id, status, error=reason))
@@ -156,19 +231,33 @@ async def _drive(
             spec = FlowSpec.model_validate(version.spec)
             input_value, input_kind = run.input_ref, run.input_kind
             ctx = await compile_context(session)
-            if resume is None:
-                await persist.mark_run(session, run_id, "running")
+            await persist.mark_run(session, run_id, "running")
             await session.commit()
 
         blocks = {b.id: b for b in spec.blocks}
         all_blocks = [b.id for b in spec.blocks]
         start = next(b.id for b in spec.blocks if b.type in START_TYPES)
+        feeds = {link.target: link.source for link in spec.links if link.target_port == "in"}
         problem = await ollama_problem(spec)
         if problem is not None:
             block_id, message = problem
             await stop(block_id, StepStatus.FAILED, message, [])
         compiled = compile_flow(spec, ctx)
         child_of = {seg.entry_block: seg.index for seg in compiled.segments if seg.entry_block}
+
+        def upstream_of(gate: str, segment: CompiledSegment, text: str) -> Upstream | None:
+            """審核積木前面是 Agent 時，回傳評分要用的任務（Agent 指示）與原文（Agent 的輸入）。"""
+            agent = feeds.get(gate)
+            if agent is None or blocks[agent].type != BlockType.AGENT:
+                return None
+            source_block = feeds.get(agent)
+            if source_block is None:
+                return None
+            if source_block == segment.entry_block or blocks[source_block].type in START_TYPES:
+                source = text
+            else:
+                source = seen.get(source_block, "")
+            return Upstream(str(blocks[agent].settings.get("instructions", "")), source)
 
         work: list[tuple[int, str]]
         if resume is None:
@@ -212,7 +301,9 @@ async def _drive(
                 is_gate = block.type in GATES
                 if is_gate:
                     await on_event(StepEvent(boundary, StepStatus.RUNNING))
-                outcome = await boundaries.handle_boundary(run_id, block, handed)
+                outcome = await boundaries.handle_boundary(
+                    run_id, block, handed, upstream=upstream_of(boundary, segment, text)
+                )
                 if outcome.action == "block":
                     await stop(boundary, StepStatus.BLOCKED, outcome.reason or "", all_blocks)
                 if outcome.action == "fail":
@@ -222,16 +313,21 @@ async def _drive(
                     continue
                 forwarded = handed if outcome.text is None else outcome.text
                 if is_gate:
-                    await on_event(StepEvent(boundary, StepStatus.DONE, output=forwarded))
+                    await on_event(
+                        StepEvent(boundary, StepStatus.DONE, output=outcome.note or forwarded)
+                    )
                 work.append((child_of[boundary], forwarded))
 
         async with sessions() as session:
             await session.get(Run, run_id, with_for_update=True)  # 同一筆執行的多個續跑依序結算
+            if resume is not None:
+                await persist.mark_resumed(session, run_id, resume[0])
             waiting = await persist.pending_approvals(session, run_id)
+            queued = await persist.queued_resumes(session, run_id)
             await session.commit()
         if waiting:
             await finish("awaiting_approval")
-        else:
+        elif not queued:  # 還有已核准、尚未續跑完的分支時，由最後結束的續跑結算
             await finish("done", skip=all_blocks)
 
     try:

@@ -128,3 +128,22 @@ class AuditEvent(Base):
     actor: Mapped[str] = mapped_column(String(20))
     summary: Mapped[str] = mapped_column(Text)
     detail: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
+
+
+class Approval(Base):
+    __tablename__ = "approvals"
+    __table_args__ = (UniqueConstraint("run_id", "block_id"),)
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    run_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("runs.id"), index=True)
+    block_id: Mapped[str] = mapped_column(String(100))
+    status: Mapped[str] = mapped_column(String(20), default="pending", index=True)
+    content: Mapped[str] = mapped_column(Text)
+    confidence: Mapped[int | None] = mapped_column(Integer)
+    instructions: Mapped[str] = mapped_column(Text, default="")
+    edited: Mapped[bool] = mapped_column(Boolean, default=False)
+    note: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = timestamp()
+    decided_at: Mapped[datetime | None] = timestamp(nullable=True)
+    expires_at: Mapped[datetime] = timestamp()
+    resumed_at: Mapped[datetime | None] = timestamp(nullable=True)  # 核准後的續跑已結束

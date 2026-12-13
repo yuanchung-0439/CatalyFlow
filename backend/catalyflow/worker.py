@@ -6,11 +6,15 @@ from arq import func
 from catalyflow.config import get_settings
 from catalyflow.kb.ingest import ingest_document
 from catalyflow.queue import redis_settings
-from catalyflow.runner.pipeline import execute_run
+from catalyflow.runner.pipeline import execute_run, resume_approved
 
 
 async def execute_run_job(ctx: dict[str, Any], run_id: str) -> None:
     await execute_run(uuid.UUID(run_id))
+
+
+async def resume_run_job(ctx: dict[str, Any], run_id: str, block_id: str) -> None:
+    await resume_approved(uuid.UUID(run_id), block_id)
 
 
 async def ingest_document_job(ctx: dict[str, Any], kb_id: str, doc_id: str, path: str) -> int:
@@ -21,6 +25,7 @@ class WorkerSettings:
     functions = [
         func(execute_run_job, name="execute_run"),  # type: ignore[arg-type]
         func(ingest_document_job, name="ingest_document"),  # type: ignore[arg-type]
+        func(resume_run_job, name="resume_run"),  # type: ignore[arg-type]
     ]
     redis_settings = redis_settings()
     max_jobs = get_settings().worker_concurrency

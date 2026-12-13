@@ -1,0 +1,62 @@
+"""人工審核的信心分數：另外請評審模型評分（第二階段驗證：Agent 自報的信心不可用）。"""
+
+import logging
+import re
+from collections.abc import Awaitable, Callable
+from typing import Any
+
+import httpx
+
+from catalyflow.compiler.expand import JUDGE_MODEL
+from catalyflow.config import get_settings
+
+logger = logging.getLogger(__name__)
+
+SOURCE_LIMIT = 6000
+DEFAULT_THRESHOLD = 70
+SCORER = """你是品質檢查員。請根據<原文>判斷<回答>是否忠實、完整地完成了<任務>。
+只回答一個 0 到 100 的整數：100 表示完全正確且沒有遺漏，0 表示與原文不符或答非所問。
+
+<任務>{task}</任務>
+<原文>{doc}</原文>
+<回答>{answer}</回答>"""
+_NUMBER = re.compile(r"\d{1,3}")
+
+Generate = Callable[[str], Awaitable[str]]
+
+
+async def ollama_generate(prompt: str) -> str:
+    url = get_settings().ollama_url.rstrip("/")
+    body = {
+        "model": JUDGE_MODEL,
+        "prompt": prompt,
+        "stream": False,
+        "options": {"temperature": 0, "num_predict": 6, "num_ctx": 8192},
+    }
+    async with httpx.AsyncClient(timeout=120) as client:
+        response = await client.post(f"{url}/api/generate", json=body)
+        response.raise_for_status()
+        return str(response.json()["response"])
+
+
+async def score_confidence(
+    task: str, source: str, answer: str, *, generate: Generate | None = None
+) -> int | None:
+    """回傳 0–100；評分失敗或無法解析時回傳 None（呼叫端一律送審）。"""
+    if len(source) > SOURCE_LIMIT:
+        source = source[:SOURCE_LIMIT] + "（原文已截短）"
+    prompt = SCORER.format(task=task, doc=source, answer=answer)
+    try:
+        reply = await (generate or ollama_generate)(prompt)
+    except Exception as exc:
+        logger.warning("信心評分失敗（%s），改為送審", type(exc).__name__)
+        return None
+    match = _NUMBER.search(reply)
+    return min(int(match.group()), 100) if match else None
+
+
+def needs_review(settings: dict[str, Any], confidence: int | None) -> bool:
+    if settings.get("mode") == "always":
+        return True
+    threshold = settings.get("threshold", DEFAULT_THRESHOLD)
+    return confidence is None or confidence < threshold

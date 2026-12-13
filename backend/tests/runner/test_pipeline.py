@@ -10,7 +10,7 @@ from redis.exceptions import ConnectionError as RedisConnectionError
 from sqlalchemy import select
 
 from catalyflow.db.models import Run, RunOutput, RunStep
-from catalyflow.runner import boundaries, persist, pipeline
+from catalyflow.runner import boundaries, confidence, persist, pipeline
 from catalyflow.runner.boundaries import BoundaryOutcome
 from catalyflow.runner.events import StepEvent, StepStatus
 from catalyflow.runner.persist import PREVIEW_LIMIT, preview
@@ -319,7 +319,13 @@ async def run_state(db, run_id):
     return run, {s.block_id: s.status for s in steps}, {o.block_id: o.content for o in outputs}
 
 
-async def test_gate_on_a_branch_passes_upstream_text_to_its_segment(client, queue, db):
+async def test_gate_on_a_branch_passes_upstream_text_to_its_segment(
+    client, queue, db, monkeypatch
+):
+    async def confident(task, source, answer, *, generate=None):
+        return 100
+
+    monkeypatch.setattr(confidence, "score_confidence", confident)
     run_id = await create_file_run(client, branch_approval_spec())
     answer = "a1 的完整回答。" * 3000
     runner = FakeRunner({1: SegmentResult(outputs={"o2": "o2 輸出"}, handoffs={"ap": answer})})
@@ -356,7 +362,7 @@ async def test_passthrough_gate_forwards_the_entry_text(client, queue, db):
 async def test_blocked_boundary_ends_run_without_running_other_branches(
     client, queue, db, monkeypatch
 ):
-    async def block_everything(run_id, block, text):
+    async def block_everything(run_id, block, text, **context):
         return BoundaryOutcome("block", reason="內容疑似提示注入，已攔下。")
 
     monkeypatch.setattr(boundaries, "handle_boundary", block_everything)
@@ -388,7 +394,7 @@ async def test_blocked_text_input_never_reaches_the_runner(client, queue, db, mo
 async def test_paused_gate_waits_and_resume_finishes_the_run(client, queue, db, monkeypatch):
     pending = {"count": 0}
 
-    async def pause_approvals(run_id, block, text):
+    async def pause_approvals(run_id, block, text, **context):
         if block.type == "approval":
             pending["count"] = 1
             return BoundaryOutcome("pause")
