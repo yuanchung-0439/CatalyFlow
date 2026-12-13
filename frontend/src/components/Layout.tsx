@@ -3,6 +3,7 @@ import { NavLink, Outlet } from "react-router-dom";
 import { api } from "../api/client";
 import type { OllamaStatus } from "../api/types";
 import { guardLeave } from "../unsaved";
+import { NotificationBell } from "./NotificationBell";
 
 function OllamaFoot() {
   const [status, setStatus] = useState<OllamaStatus | null>(null);
@@ -96,6 +97,11 @@ const OPS_NAV = [
       </>
     ),
   },
+  {
+    to: "/audit",
+    label: "審計紀錄",
+    icon: <path d="M9 2 3 4.5V9c0 3.5 2.6 6 6 7 3.4-1 6-3.5 6-7V4.5z" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />,
+  },
 ];
 
 const PHASE_TWO = ["審核佇列", "測試比較"];
@@ -137,6 +143,7 @@ export function Layout() {
             </NavLink>
           ))}
         </div>
+        <NotificationBell />
         <OllamaFoot />
       </nav>
       <main>

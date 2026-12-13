@@ -413,7 +413,19 @@ mark, .pii-token { background: #FBE6AB; color: var(--ink); border-radius: 3px; p
 .link-btn { border: 0; padding: 0; color: var(--catalyst); background: none; text-decoration: underline; cursor: pointer; font: inherit; }
 .nav-count { margin-left: auto; min-width: 22px; text-align: center; padding: 0 5px; border-radius: 999px; background: var(--catalyst-soft); color: var(--catalyst); font-size: 12px; font-weight: 600; }
 
-/* 排程 */
+/* 通知中心 */
+.bell-wrap { position: relative; padding: 0 10px; }
+.bell { width: 100%; padding: 7px 0; border: 0; color: #fff; background: none; display: flex; align-items: center; gap: 8px; cursor: pointer; text-align: left; font: inherit; }
+.bell:hover { color: #A99CFF; }
+.notifications { position: absolute; left: calc(100% + 16px); bottom: 0; z-index: 5; width: min(380px, calc(100vw - 240px)); max-height: 70vh; overflow-y: auto; color: var(--ink); box-shadow: 0 8px 24px rgba(26,34,51,.16); }
+.notification { padding: 12px 0; border-top: 1px solid var(--hair); }
+.notification:last-child { padding-bottom: 0; }
+.notification b { display: block; font-size: 14px; }
+.notification p { margin: 2px 0 5px; }
+.notification .meta { display: flex; justify-content: space-between; gap: 10px; align-items: center; font-size: 13px; color: var(--graphite); }
+.notification.unread b::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 6px; background: var(--catalyst); border-radius: 50%; vertical-align: 2px; }
+
+/* 排程與審計 */
 .schedule-table .table { min-width: 840px; }
 .schedule-table time { display: block; white-space: nowrap; }
 .schedule-table .actions { min-width: 175px; }
@@ -423,7 +435,10 @@ mark, .pii-token { background: #FBE6AB; color: var(--ink); border-radius: 3px; p
 .schedule-detail h3 { font-size: 15px; margin: 16px 0 8px; }
 .schedule-detail .table { min-width: 475px; }
 .schedule-detail .attempt { margin-top: 5px; color: var(--graphite); font-size: 13px; }
+.audit-table .table { min-width: 720px; }
+.audit-table td:nth-child(1), .audit-table td:nth-child(2) { white-space: nowrap; }
 
 @media (max-width: 720px) {
+  .notifications { top: 48px; bottom: auto; left: auto; right: 8px; position: fixed; width: min(380px, calc(100% - 16px)); }
   .panel-pad { padding: 16px; }
 }

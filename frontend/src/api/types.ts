@@ -194,6 +194,35 @@ export interface Inbox {
   processed_count: number;
 }
 
+export interface Notification {
+  id: string;
+  created_at: string;
+  kind: string;
+  title: string;
+  body: string;
+  link: string;
+  read_at: string | null;
+}
+
+export type AuditKind =
+  | "security_block"
+  | "approval_decision"
+  | "version_promoted"
+  | "schedule_changed"
+  | "retry_exhausted";
+
+export interface AuditEvent {
+  id: string;
+  created_at: string;
+  kind: AuditKind;
+  run_id: string | null;
+  flow_id: string | null;
+  actor: "system" | "console" | "scheduler";
+  /** 已遮罩的摘要。 */
+  summary: string;
+  detail: Record<string, unknown>;
+}
+
 export interface OllamaStatus {
   reachable: boolean;
   version: string | null;

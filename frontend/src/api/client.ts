@@ -1,4 +1,6 @@
 import type {
+  AuditEvent,
+  AuditKind,
   Batch,
   FlowDetail,
   FlowSpec,
@@ -7,6 +9,7 @@ import type {
   FlowVersion,
   Inbox,
   KnowledgeBase,
+  Notification,
   OllamaStatus,
   PromotionCheck,
   Run,
@@ -151,4 +154,11 @@ export const api = {
   getInbox: (flowId: string) => request<Inbox>(`/flows/${flowId}/inbox`),
   uploadInbox: (flowId: string, files: File[]) =>
     request<Inbox>(`/flows/${flowId}/inbox`, { method: "POST", body: filesForm(files) }),
+
+  listNotifications: () => request<Notification[]>("/notifications"),
+  readNotification: (id: string) => request<Notification>(`/notifications/${id}/read`, { method: "POST" }),
+  readAllNotifications: () => request<{ ok: boolean }>("/notifications/read-all", { method: "POST" }),
+
+  listAudit: (params: { kind?: AuditKind; run_id?: string; limit?: number } = {}) =>
+    request<AuditEvent[]>(`/audit${query(params)}`),
 };
