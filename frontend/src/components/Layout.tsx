@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
-import { NavLink, Outlet } from "react-router-dom";
-import { api } from "../api/client";
-import type { OllamaStatus } from "../api/types";
+import { NavLink, Outlet, useMatch } from "react-router-dom";
+import { ApiError, api } from "../api/client";
+import type { Approval, OllamaStatus } from "../api/types";
 import { guardLeave } from "../unsaved";
 import { NotificationBell } from "./NotificationBell";
 
@@ -84,6 +84,21 @@ const NAV = [
       />
     ),
   },
+  {
+    to: "/approvals",
+    label: "審核",
+    icon: (
+      <>
+        <rect x="4" y="3" width="10" height="12" rx="1.5" fill="none" stroke="currentColor" strokeWidth="1.5" />
+        <path d="m6.5 9 1.5 1.5 3.5-3.5" fill="none" stroke="currentColor" strokeWidth="1.5" />
+      </>
+    ),
+  },
+  {
+    to: "/tests",
+    label: "測試比較",
+    icon: <path d="M3 3v12h12M6.5 12V8m3.5 4V5m3.5 7V7" fill="none" stroke="currentColor" strokeWidth="1.6" />,
+  },
 ];
 
 const OPS_NAV = [
@@ -104,7 +119,11 @@ const OPS_NAV = [
   },
 ];
 
-const PHASE_TWO = ["審核佇列", "測試比較"];
+export interface ApprovalQueue {
+  pendingApprovals: Approval[] | null;
+  pendingError: string;
+  refreshPending: () => void;
+}
 
 export function Brand() {
   return (
@@ -119,22 +138,54 @@ export function Brand() {
 }
 
 export function Layout() {
+  const viewingComparison = useMatch("/comparisons/:id") !== null;
+  const [pendingApprovals, setPendingApprovals] = useState<Approval[] | null>(null);
+  const [pendingError, setPendingError] = useState("");
+  const [pendingRevision, setPendingRevision] = useState(0);
+
+  useEffect(() => {
+    let active = true;
+    let timer: number;
+    async function load() {
+      try {
+        const pending = await api.listApprovals("pending");
+        if (!active) return;
+        setPendingApprovals(pending);
+        setPendingError("");
+      } catch (error) {
+        if (!active) return;
+        setPendingError(error instanceof ApiError ? error.message : "無法載入待審核清單，請重新載入。");
+      }
+      timer = window.setTimeout(load, 30_000);
+    }
+    void load();
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [pendingRevision]);
+
+  const pendingCount = pendingApprovals?.length ?? 0;
+  const approvalQueue: ApprovalQueue = {
+    pendingApprovals,
+    pendingError,
+    refreshPending: () => setPendingRevision((revision) => revision + 1),
+  };
+
   return (
     <div className="app">
       <nav className="rail" aria-label="主選單">
         <Brand />
         <div className="nav">
           {NAV.map((item) => (
-            <NavLink key={item.to} to={item.to} end={item.end} onClick={guardLeave}>
+            <NavLink key={item.to} to={item.to} end={item.end} onClick={guardLeave}
+              className={item.to === "/tests" && viewingComparison ? "active" : undefined}>
               <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">{item.icon}</svg>
               {item.label}
+              {item.to === "/approvals" && pendingCount > 0 && (
+                <span className="nav-count" aria-label={`${pendingCount} 筆待審核`}>{pendingCount}</span>
+              )}
             </NavLink>
-          ))}
-          {PHASE_TWO.map((label) => (
-            <a key={label} className="soon" aria-disabled="true">
-              {label}
-              <small>第二階段</small>
-            </a>
           ))}
           {OPS_NAV.map((item) => (
             <NavLink key={item.to} to={item.to} onClick={guardLeave}>
@@ -147,7 +198,7 @@ export function Layout() {
         <OllamaFoot />
       </nav>
       <main>
-        <Outlet />
+        <Outlet context={approvalQueue} />
       </main>
     </div>
   );
