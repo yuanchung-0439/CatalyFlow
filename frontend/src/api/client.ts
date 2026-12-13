@@ -2,6 +2,7 @@ import type {
   AuditEvent,
   AuditKind,
   Batch,
+  Dashboard,
   FlowDetail,
   FlowSpec,
   FlowStats,
@@ -161,4 +162,5 @@ export const api = {
 
   listAudit: (params: { kind?: AuditKind; run_id?: string; limit?: number } = {}) =>
     request<AuditEvent[]>(`/audit${query(params)}`),
+  dashboard: () => request<Dashboard>("/dashboard"),
 };

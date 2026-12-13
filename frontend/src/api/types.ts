@@ -223,6 +223,22 @@ export interface AuditEvent {
   detail: Record<string, unknown>;
 }
 
+export interface Dashboard {
+  auto_runs_today: number;
+  pending_approvals: number;
+  latest_comparison: {
+    id: string;
+    flow_name: string;
+    version_a: number;
+    version_b: number;
+    accuracy_a: number;
+    accuracy_b: number;
+    regressions: number;
+  } | null;
+  blocked_today: number;
+  recent_runs: Run[];
+}
+
 export interface OllamaStatus {
   reachable: boolean;
   version: string | null;
