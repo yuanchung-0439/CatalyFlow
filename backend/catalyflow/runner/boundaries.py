@@ -62,6 +62,10 @@ async def handle_boundary(
 async def _approval(
     run_id: uuid.UUID, block: Block, text: str, upstream: Upstream | None
 ) -> BoundaryOutcome:
+    async with session_factory()() as session:
+        trigger = await session.scalar(select(Run.trigger).where(Run.id == run_id))
+    if trigger == "test":  # 版本比較的測試執行沒有人審核，停下來比較就永遠不會結束
+        return BoundaryOutcome("continue", note="測試執行，不送審")
     score = None
     if upstream is not None:
         score = await confidence.score_confidence(upstream.instructions, upstream.source, text)
