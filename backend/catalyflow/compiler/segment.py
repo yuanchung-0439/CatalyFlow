@@ -39,14 +39,14 @@ def split_segments(spec: FlowSpec) -> list[Segment]:
 
     每個輸入只能接一條連線，去掉工具連線後流程是一棵樹，所以每塊積木都有唯一的「最近切段點祖先」：
     文件解析在它之後切段，人工審核與安全檢查在它前後切段（閘道本身不屬於任何一段）。
-    工具積木跟著它所連接的 Agent 放在同一段。
+    工具積木放入每個有連到它的 Agent 所在的段落。
     """
     types = {b.id: b.type for b in spec.blocks}
     parent_of: dict[str, str] = {}
-    tool_owner: dict[str, str] = {}
+    tool_targets: dict[str, set[str]] = defaultdict(set)
     for link in spec.links:
         if types[link.source] == BlockType.TOOL:
-            tool_owner[link.source] = link.target
+            tool_targets[link.source].add(link.target)
         else:
             parent_of[link.target] = link.source
     order = [bid for bid in topological_order(spec) if types[bid] != BlockType.TOOL]
@@ -82,6 +82,8 @@ def split_segments(spec: FlowSpec) -> list[Segment]:
         segments[producer].exits.append(boundary)
 
     for segment in segments:
-        owned = [tool for tool, agent in tool_owner.items() if agent in segment.block_ids]
-        segment.block_ids.extend(sorted(owned))
+        members = set(segment.block_ids)
+        segment.block_ids.extend(sorted(
+            tool for tool, targets in tool_targets.items() if not targets.isdisjoint(members)
+        ))
     return segments

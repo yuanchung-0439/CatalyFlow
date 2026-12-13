@@ -111,6 +111,30 @@ def test_tool_follows_its_agent_segment():
     assert "t__tool" in node_ids(second) and "t__tool" not in node_ids(first)
 
 
+def test_shared_calculator_connects_to_agents_on_both_sides_of_approval():
+    spec = FlowSpec(
+        blocks=[
+            blk("in", "input", kind="text"),
+            blk("before", "agent", instructions="計算總額", model="m"),
+            blk("approval", "approval"),
+            blk("after", "agent", instructions="核對總額", model="m"),
+            blk("out", "output"),
+            blk("calculator", "tool", tool_kind="calculator"),
+        ],
+        links=[
+            ln("in", "before"), ln("before", "approval"),
+            ln("approval", "after"), ln("after", "out"),
+            ln("calculator", "before", target_port="tools"),
+            ln("calculator", "after", target_port="tools"),
+        ],
+    )
+    before, after = compile_flow(spec, CTX).segments
+    for segment, agent in [(before, "before"), (after, "after")]:
+        nodes = [node["id"] for node in segment.flow["data"]["nodes"]]
+        assert nodes.count("calculator__tool") == 1
+        assert ("calculator__tool", f"{agent}__agent") in edge_pairs(segment)
+
+
 def test_agent_has_no_hidden_date_tool():
     agent = next(n for n in compile_flow(simple(), CTX).segments[0].flow["data"]["nodes"]
                  if n["data"]["type"] == "Agent")
