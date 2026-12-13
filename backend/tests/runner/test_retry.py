@@ -134,3 +134,18 @@ async def test_exhaustion_creates_one_notification_and_audit_without_raw_pii(
         ).all()
         assert (audit.run_id, audit.flow_id, audit.actor) == (run_id, flow_id, "scheduler")
         assert await find_raw_pii(session, ["A123456789", "0912345678"]) == []
+
+
+async def test_run_list_links_retry_to_first_attempt(client, scheduler_queue):
+    flow_id, first = await due_run(client, schedule_spec(retries=1))
+    broken = FakeRunner({0: SegmentResult(error="暫時無法處理，請稍後重試。")})
+    await execute_run(first, runner=broken, publish=Published())
+    second = scheduler_queue.jobs[1][1]
+
+    runs = (await client.get("/api/runs", params={"trigger": "schedule"})).json()
+    assert {run["id"]: (run["attempt"], run["retry_of"]) for run in runs} == {
+        str(first): (1, None),
+        second: (2, str(first)),
+    }
+    detail = (await client.get(f"/api/runs/{second}")).json()
+    assert detail["retry_of"] == str(first)

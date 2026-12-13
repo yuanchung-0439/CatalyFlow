@@ -58,6 +58,8 @@ class RunSummary(BaseModel):
     batch_id: uuid.UUID | None
     trigger: str
     attempt: int
+    # 重試的執行指向第一次的執行；第一次（或非排程）為 None
+    retry_of: uuid.UUID | None
     status: str
     input_kind: str
     input_name: str
@@ -89,6 +91,7 @@ def summary(run: Run, flow: Flow, version: FlowVersion) -> RunSummary:
         batch_id=run.batch_id,
         trigger=run.trigger,
         attempt=run.attempt,
+        retry_of=run.retry_of,
         status=run.status,
         input_kind=run.input_kind,
         input_name=input_name(run),

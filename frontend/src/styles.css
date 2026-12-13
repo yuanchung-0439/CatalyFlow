@@ -295,9 +295,10 @@ h2 { font-size: 17px; font-weight: 700; margin: 0 0 12px; }
   .detail { position: static; }
 }
 @media (max-width: 720px) {
-  .app { grid-template-columns: 1fr; }
+  .app { grid-template-columns: minmax(0, 1fr); }
   .rail { position: static; height: auto; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 12px; padding: 12px; }
-  .nav { flex-direction: row; overflow-x: auto; }
+  .nav { flex-direction: row; overflow-x: auto; max-width: 100%; }
+  .nav a { flex: none; white-space: nowrap; }
   .nav .soon, .rail-foot { display: none; }
   .page { padding: 22px 16px 40px; }
   .workspace { grid-template-columns: 1fr; }
@@ -400,3 +401,60 @@ mark, .pii-token { background: #FBE6AB; color: var(--ink); border-radius: 3px; p
 .toolbar .title .live-version { background: #E6F4F0; color: var(--port-tool); border-color: #8CCBB9; white-space: nowrap; }
 .force-fieldset { border: 1px solid var(--hair); border-radius: 8px; margin: 0; padding: 10px 14px 14px; min-width: 0; }
 .force-fieldset legend { padding: 0 6px; font-weight: 600; }
+
+/* 第二階段：共用版面 */
+.panel-pad { padding: 20px 22px; }
+.panel-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+.panel-heading h2 { margin: 0; }
+.stack { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; }
+.actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.table-scroll { overflow-x: auto; min-width: 0; max-width: 100%; }
+.table-scroll:focus-visible { outline-offset: -2px; }
+.link-btn { border: 0; padding: 0; color: var(--catalyst); background: none; text-decoration: underline; cursor: pointer; font: inherit; }
+.nav-count { margin-left: auto; min-width: 22px; text-align: center; padding: 0 5px; border-radius: 999px; background: var(--catalyst-soft); color: var(--catalyst); font-size: 12px; font-weight: 600; }
+
+/* 通知中心 */
+.bell-wrap { position: relative; padding: 0 10px; }
+.bell { width: 100%; padding: 7px 0; border: 0; color: #fff; background: none; display: flex; align-items: center; gap: 8px; cursor: pointer; text-align: left; font: inherit; }
+.bell:hover { color: #A99CFF; }
+.notifications { position: absolute; left: calc(100% + 16px); bottom: 0; z-index: 5; width: min(380px, calc(100vw - 240px)); max-height: 70vh; overflow-y: auto; color: var(--ink); box-shadow: 0 8px 24px rgba(26,34,51,.16); }
+.notification { padding: 12px 0; border-top: 1px solid var(--hair); }
+.notification:last-child { padding-bottom: 0; }
+.notification b { display: block; font-size: 14px; }
+.notification p { margin: 2px 0 5px; }
+.notification .meta { display: flex; justify-content: space-between; gap: 10px; align-items: center; font-size: 13px; color: var(--graphite); }
+.notification.unread b::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 6px; background: var(--catalyst); border-radius: 50%; vertical-align: 2px; }
+
+/* 儀表板 */
+.metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; margin-bottom: 24px; }
+.metric { display: flex; flex-direction: column; align-items: flex-start; padding: 16px 18px; min-width: 0; }
+.metric h2 { font-size: 14px; color: var(--graphite); margin-bottom: 5px; font-weight: 500; }
+.metric strong { font-size: 30px; line-height: 1.2; font-weight: 600; margin-bottom: 4px; }
+.metric .score { font-size: 23px; }
+.metric .muted { font-size: 13px; }
+.metric a { margin-top: auto; padding-top: 8px; font-size: 13px; }
+.energy .copy .hero-title { font-family: var(--note); font-size: 24px; line-height: 1.3; margin: 0; }
+
+/* 排程與審計 */
+.schedule-table .table { min-width: 840px; }
+.schedule-table time { display: block; white-space: nowrap; }
+.schedule-table .actions { min-width: 175px; }
+.schedule-table .muted { display: block; }
+.schedule-table a[aria-current="true"] { font-weight: 600; }
+.schedule-detail code { overflow-wrap: anywhere; }
+.schedule-detail h3 { font-size: 15px; margin: 16px 0 8px; }
+.schedule-detail .table { min-width: 475px; }
+.schedule-detail .attempt { margin-top: 5px; color: var(--graphite); font-size: 13px; }
+.audit-table .table { min-width: 720px; }
+.audit-table td:nth-child(1), .audit-table td:nth-child(2) { white-space: nowrap; }
+
+@media (max-width: 1100px) {
+  .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 720px) {
+  .notifications { top: 48px; bottom: auto; left: auto; right: 8px; position: fixed; width: min(380px, calc(100% - 16px)); }
+  .metrics { gap: 8px; }
+  .metric { padding: 12px; }
+  .metric .score { font-size: 19px; }
+  .panel-pad { padding: 16px; }
+}

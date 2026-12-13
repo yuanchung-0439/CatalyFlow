@@ -137,6 +137,10 @@ export interface Run {
   version: number;
   batch_id: string | null;
   trigger: string;
+  /** 第幾次嘗試；排程失敗重試時從 2 起算。 */
+  attempt: number;
+  /** 重試的執行指向第一次的執行。 */
+  retry_of: string | null;
   status: RunStatus;
   input_kind: "text" | "file";
   input_name: string;
@@ -169,6 +173,71 @@ export type RunEvent =
   | { type: "snapshot"; status: RunStatus; error: string | null; steps: RunStep[] }
   | { type: "run_end"; status: RunStatus; error: string | null }
   | (RunStep & { type?: undefined });
+
+/** 排程：時間與輸入跟著上線版的排程積木，這裡只管暫停、恢復、立即執行與收件匣。 */
+export interface Schedule {
+  flow_id: string;
+  flow_name: string;
+  live_version: number;
+  cron: string;
+  kind: "text" | "file";
+  paused: boolean;
+  next_fires: string[];
+  last_fired_at: string | null;
+  inbox_pending: number;
+  recent_runs: Run[];
+}
+
+export interface Inbox {
+  folder: string;
+  pending: string[];
+  processed_count: number;
+}
+
+export interface Notification {
+  id: string;
+  created_at: string;
+  kind: string;
+  title: string;
+  body: string;
+  link: string;
+  read_at: string | null;
+}
+
+export type AuditKind =
+  | "security_block"
+  | "approval_decision"
+  | "version_promoted"
+  | "schedule_changed"
+  | "retry_exhausted";
+
+export interface AuditEvent {
+  id: string;
+  created_at: string;
+  kind: AuditKind;
+  run_id: string | null;
+  flow_id: string | null;
+  actor: "system" | "console" | "scheduler";
+  /** 已遮罩的摘要。 */
+  summary: string;
+  detail: Record<string, unknown>;
+}
+
+export interface Dashboard {
+  auto_runs_today: number;
+  pending_approvals: number;
+  latest_comparison: {
+    id: string;
+    flow_name: string;
+    version_a: number;
+    version_b: number;
+    accuracy_a: number;
+    accuracy_b: number;
+    regressions: number;
+  } | null;
+  blocked_today: number;
+  recent_runs: Run[];
+}
 
 export interface OllamaStatus {
   reachable: boolean;
