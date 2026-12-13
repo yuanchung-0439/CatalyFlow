@@ -3,11 +3,11 @@ import { Link, useOutletContext } from "react-router-dom";
 import { ApiError, api } from "../api/client";
 import type { Approval } from "../api/types";
 import type { ApprovalQueue } from "../components/Layout";
+import { Masked } from "../components/Masked";
 import { StatusBadge } from "../components/StatusBadge";
 import { relativeTime } from "../format";
 
 const dateTime = new Intl.DateTimeFormat("zh-TW", { dateStyle: "short", timeStyle: "short", hourCycle: "h23" });
-const piiToken = /^(\[[^\[\]]+_\d+\])$/;
 
 type DecisionMode = "approve" | "edit" | "reject";
 
@@ -55,9 +55,7 @@ function ReviewDetail({ approval, busy, onDecide }: {
       {mode !== "edit" && (
         <div className="io review-output">
           <header><span>上一步的輸出</span><span>已遮罩</span></header>
-          <p>{approval.content.split(/(\[[^\[\]]+_\d+\])/).map((part, index) =>
-            piiToken.test(part) ? <mark key={index} className="pii-token">{part}</mark> : part,
-          )}</p>
+          <p><Masked text={approval.content} /></p>
         </div>
       )}
       <form className="form-stack" onSubmit={submit}>
