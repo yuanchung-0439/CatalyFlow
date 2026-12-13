@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from catalyflow.audit import record_audit
 from catalyflow.db.models import Comparison, Flow, FlowVersion, TestSet, VersionPromotion
+from catalyflow.safety.pii import mask_pii
 
 CheckCode = Literal[
     "ok", "first_version", "no_test_sets", "needs_comparison", "score_drop", "regressions"
@@ -108,7 +109,7 @@ async def set_live(
         flow_id=flow.id,
         version_id=version.id,
         forced=forced,
-        reason=reason if forced else None,
+        reason=mask_pii(reason) if forced and reason else None,
         comparison_id=comparison_id,
     )
     session.add(promotion)

@@ -161,7 +161,7 @@ def create_approval(
         status="pending",
         content=mask_pii(content),
         confidence=confidence,
-        instructions=instructions,
+        instructions=mask_pii(instructions),
         edited=False,
         created_at=now,
         expires_at=now + timedelta(hours=get_settings().approval_ttl_hours),

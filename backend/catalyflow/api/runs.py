@@ -25,7 +25,7 @@ from catalyflow.flowspec.model import FlowSpec
 from catalyflow.queue import JobQueue, get_queue
 from catalyflow.runner import persist, rawstore
 from catalyflow.runner.pipeline import channel, redis_client
-from catalyflow.uploads import SUPPORTED_EXTENSIONS, supported_filename
+from catalyflow.uploads import SUPPORTED_EXTENSIONS, stored_filename, supported_filename
 
 router = APIRouter(tags=["runs"])
 Session = Annotated[AsyncSession, Depends(get_session)]
@@ -33,7 +33,8 @@ Queue = Annotated[JobQueue, Depends(get_queue)]
 logger = logging.getLogger(__name__)
 
 SUPPORTED_TEXT = "、".join(SUPPORTED_EXTENSIONS)
-TERMINAL_STATUSES = {"done", "failed"}
+# 這些狀態下不會再有事件：結束的執行，以及等待審核（核准後重新訂閱）
+TERMINAL_STATUSES = persist.TERMINAL_RUNS | {"awaiting_approval"}
 
 
 class StepOut(BaseModel):
@@ -163,7 +164,10 @@ async def start_runs(
         runs = []
         for filename, data in contents:
             run_id = uuid.uuid4()
-            target = get_settings().data_dir.resolve() / "uploads" / str(run_id) / filename
+            target = (
+                get_settings().data_dir.resolve() / "uploads" / str(run_id)
+                / stored_filename(filename)
+            )
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(data)
             run = persist.create_run(
@@ -207,8 +211,14 @@ async def start_runs(
         except Exception as exc:
             logger.exception("無法將執行 %s 排入佇列", run.id)
             error = "無法排入執行佇列，請確認 Redis 正在執行後重新執行。"
-            await persist.fail_queued_runs(session, [r.id for r in runs[index:]], error)
+            remaining = runs[index:]
+            await persist.fail_queued_runs(session, [r.id for r in remaining], error)
             await session.commit()
+            for item in remaining:  # 不會執行了，暫存的原文立刻刪除，不等到期
+                try:
+                    await rawstore.purge(item.id)
+                except Exception:
+                    logger.warning("無法刪除執行 %s 暫存的原文", item.id)
             raise HTTPException(503, error) from exc
     return {"batch_id": batch_id, "run_ids": [str(r.id) for r in runs]}
 

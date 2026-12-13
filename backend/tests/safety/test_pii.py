@@ -18,6 +18,9 @@ from catalyflow.safety.pii import PII_LABELS, PII_TOKEN, mask_pii, mask_with_ori
         ("寄到 test@example.com 謝謝", "寄到 [Email_1] 謝謝"),
         ("卡號 4111 1111 1111 1111", "卡號 [信用卡號_1]"),
         ("卡號 4111-1111-1111-1111", "卡號 [信用卡號_1]"),
+        ("卡號 41111111 11111111", "卡號 [信用卡號_1]"),
+        ("卡號 4111 111111 111111", "卡號 [信用卡號_1]"),
+        ("卡號 4111-1111 1111-1111", "卡號 [信用卡號_1]"),
     ],
 )
 def test_masks_each_kind(text, expected):
@@ -75,3 +78,11 @@ def test_long_text_is_fast():
     masked = mask_pii(text)
     assert time.perf_counter() - started < 1
     assert "0912" not in masked and len(text) > 60000
+
+
+def test_literal_token_in_the_text_is_not_reused():
+    text = "範本寫法是 [Email_1]，客戶來信 a@b.co"
+    masked, originals = mask_with_originals(text)
+    assert masked == "範本寫法是 [Email_1]，客戶來信 [Email_2]"
+    assert originals == {"[Email_2]": "a@b.co"}
+    assert restore_pii(masked, originals) == text

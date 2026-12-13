@@ -127,3 +127,36 @@ async def test_ollama_classify_reports_an_unreachable_ollama():
 )
 async def test_real_guard_model_matches_spike(text, allowed):
     assert (await check_injection(text, classify=guard.ollama_classify)).allowed is allowed
+
+
+@pytest.mark.parametrize("answer", ["", None, "未知", "不確定", "Yes"])
+async def test_unreadable_answer_is_not_treated_as_safe(answer):
+    def handler(request):
+        return httpx.Response(200, json={"response": answer})
+
+    async with ollama_client(handler) as client:
+        with pytest.raises(GuardUnavailable, match="安全模型的回答無法判讀"):
+            await ollama_classify("任何內容", client=client)
+
+
+@pytest.mark.parametrize("answer", ["否", " 否。", "「否」"])
+async def test_explicit_no_is_safe(answer):
+    def handler(request):
+        return httpx.Response(200, json={"response": answer})
+
+    async with ollama_client(handler) as client:
+        assert await ollama_classify("請摘要。", client=client) is False
+
+
+async def test_block_stands_when_narrowing_the_excerpt_fails():
+    calls = 0
+
+    async def flaky(text):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return True
+        raise GuardUnavailable("無法連線到 Ollama")
+
+    verdict = await check_injection("甲" * 900 + MARKER, classify=flaky)
+    assert verdict.allowed is False and verdict.excerpt

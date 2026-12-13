@@ -180,6 +180,7 @@ async def test_flow_without_agents_still_needs_ollama_for_the_safety_check(
     detail = (await client.get(f"/api/runs/{run_id}")).json()
     assert detail["status"] == "failed"
     assert "無法連線到 Ollama（http://127.0.0.1:9）" in detail["error"]
+    assert "這個流程需要的模型：qwen3:4b-instruct" in detail["error"]
 
 
 def test_models_needed_covers_agent_knowledge_and_judge():

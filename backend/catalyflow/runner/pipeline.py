@@ -8,12 +8,13 @@ from typing import Any
 
 import httpx
 from redis.asyncio import Redis
+from sqlalchemy import select
 
 from catalyflow.compiler.compile import CompiledSegment, CompileError, compile_flow
 from catalyflow.compiler.expand import EMBEDDING_MODEL, JUDGE_MODEL
 from catalyflow.compiler.segment import GATES
 from catalyflow.config import get_settings
-from catalyflow.db.models import FlowVersion, Run
+from catalyflow.db.models import Approval, FlowVersion, Run
 from catalyflow.db.queries import compile_context
 from catalyflow.db.session import session_factory
 from catalyflow.flowspec.blocks import START_TYPES
@@ -76,7 +77,10 @@ async def ollama_problem(spec: FlowSpec) -> tuple[str, str] | None:
         installed = {with_default_tag(name) for name in await list_models()}
     except httpx.HTTPError:
         url = get_settings().ollama_url
-        return needed[0][0], f"無法連線到 Ollama（{url}），請確認 Ollama 正在執行"
+        models = "、".join(dict.fromkeys(model for _, model in needed))
+        return needed[0][0], (
+            f"無法連線到 Ollama（{url}），請確認 Ollama 正在執行。這個流程需要的模型：{models}"
+        )
     for block_id, model in needed:
         if with_default_tag(model) not in installed:
             return block_id, f"模型 {model} 尚未下載，請執行 ollama pull {model}"
@@ -126,6 +130,27 @@ async def resume_approved(
             run_id, gate_id, StepStatus.FAILED, "failed", expired_message(), publish=publish
         )
         return
+    async with session_factory()() as session:
+        edited = await session.scalar(
+            select(Approval.edited).where(
+                Approval.run_id == run_id,
+                Approval.block_id == gate_id,
+                Approval.status == "approved",
+            )
+        )
+    if edited:  # 審核者修改的內容沒有經過入口檢查，交給下一段前要再檢查一次
+        outcome = await boundaries.check_edited(run_id, gate_id, taken[0])
+        if outcome is not None:
+            blocked = outcome.action == "block"
+            await abort_run(
+                run_id,
+                gate_id,
+                StepStatus.BLOCKED if blocked else StepStatus.FAILED,
+                "blocked" if blocked else "failed",
+                outcome.reason or "",
+                publish=publish,
+            )
+            return
     await resume_run(run_id, gate_id, taken[0], runner=runner, publish=publish)
 
 
@@ -174,6 +199,11 @@ async def _settle(
     """寫入執行狀態；結束時把沒走到的積木標為未經過、取消其他審核、刪除 Redis 原文。"""
     messages: list[dict[str, Any]] = []
     async with session_factory()() as session:
+        run = await session.get(Run, run_id, with_for_update=True)
+        if run is None or run.status in persist.TERMINAL_RUNS:
+            # 同一筆執行的另一個分支已經結束它（例如審核退回），不再覆蓋狀態或重複結算
+            logger.info("執行 %s 已是 %s，不再寫入 %s", run_id, run and run.status, status)
+            return
         if step is not None:
             messages.append(await persist.record_step(session, run_id, step))
         if skip:
