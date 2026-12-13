@@ -2,6 +2,7 @@
   "key": "document-processing",
   "name": "文件處理",
   "description": "上傳 PDF 或 Word：解析後同時判斷文件類別，並依是否為合約走不同的摘要方式；評審模型信心不足的摘要會先送人工審核。",
+  "test_set": {"name": "文件分類 40 份", "directory": "testsets/document-classification"},
   "spec": {
     "format_version": 1,
     "blocks": [

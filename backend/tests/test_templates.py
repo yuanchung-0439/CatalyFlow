@@ -1,4 +1,6 @@
+import json
 import uuid
+from collections import Counter
 from pathlib import Path
 
 import pytest
@@ -6,10 +8,13 @@ from sqlalchemy import func, select
 
 from catalyflow.config import get_settings
 from catalyflow.db.models import Flow, FlowVersion, KbDocument, KnowledgeBase, Run
+from catalyflow.db.models import TestCase as SavedTestCase
+from catalyflow.db.models import TestSet as SavedTestSet
 from catalyflow.flowspec.model import FlowSpec
 from catalyflow.flowspec.validate import validate_flow
 from catalyflow.runner.pipeline import execute_run
 from catalyflow.templates import import_templates, load_templates, with_knowledge_base
+from catalyflow.testing.testsets import case_file_path
 from tests.pdf import text_pdf
 
 TEMPLATES = get_settings().templates_dir
@@ -48,6 +53,16 @@ def test_inbox_template_runs_every_morning_from_files():
     assert [b["type"] for b in spec["blocks"]] == ["schedule", "doc_parse", "agent", "output"]
 
 
+def test_demo_test_set_has_forty_documents():
+    template = next(t for t in load_templates(TEMPLATES) if t.key == "document-processing")
+    assert template.test_set is not None and template.test_set.name == "文件分類 40 份"
+    folder = TEMPLATES / template.test_set.directory
+    cases = json.loads((folder / "cases.json").read_text(encoding="utf-8"))
+    assert len(cases) == 40
+    assert Counter(c["expected"] for c in cases) == {"公文": 10, "合約": 10, "報告": 10, "其他": 10}
+    assert all((folder / c["input"]).is_file() for c in cases)
+
+
 def test_template_documents_exist():
     for template in load_templates(TEMPLATES):
         for relative in template.documents:
@@ -62,8 +77,15 @@ async def test_import_twice_creates_each_flow_once(db, queue):
         assert await session.scalar(select(func.count()).select_from(Flow)) == 3
         assert await session.scalar(select(func.count()).select_from(KnowledgeBase)) == 1
         assert await session.scalar(select(func.count()).select_from(KbDocument)) == 1
+        test_set = (await session.scalars(select(SavedTestSet))).one()
+        cases = (await session.scalars(select(SavedTestCase))).all()
+        doc_flow = await session.scalar(
+            select(Flow).where(Flow.template_key == "document-processing"))
         kb = (await session.scalars(select(KnowledgeBase))).one()
         specs = (await session.scalars(select(FlowVersion.spec))).all()
+    assert test_set.name == "文件分類 40 份" and test_set.flow_id == doc_flow.id
+    assert test_set.input_kind == "file" and len(cases) == 40
+    assert all(case_file_path(test_set.id, c.input_file).is_file() for c in cases)
     knowledge = [b for s in specs for b in s["blocks"] if b["type"] == "knowledge"]
     assert [b["settings"]["knowledge_base_id"] for b in knowledge] == [str(kb.id)]
     assert [job[0] for job in queue.jobs] == ["ingest_document"]

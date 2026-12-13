@@ -1,0 +1,162 @@
+[
+  {
+    "input": "contract-01.docx",
+    "expected": "合約"
+  },
+  {
+    "input": "official-04.docx",
+    "expected": "公文"
+  },
+  {
+    "input": "official-03.docx",
+    "expected": "公文"
+  },
+  {
+    "input": "other-09.docx",
+    "expected": "其他"
+  },
+  {
+    "input": "contract-08.docx",
+    "expected": "合約"
+  },
+  {
+    "input": "official-01.docx",
+    "expected": "公文"
+  },
+  {
+    "input": "other-01.docx",
+    "expected": "其他"
+  },
+  {
+    "input": "other-03.docx",
+    "expected": "其他"
+  },
+  {
+    "input": "official-07.docx",
+    "expected": "公文"
+  },
+  {
+    "input": "other-08.docx",
+    "expected": "其他"
+  },
+  {
+    "input": "official-09.docx",
+    "expected": "公文"
+  },
+  {
+    "input": "other-06.docx",
+    "expected": "其他"
+  },
+  {
+    "input": "contract-04.docx",
+    "expected": "合約"
+  },
+  {
+    "input": "contract-09.docx",
+    "expected": "合約"
+  },
+  {
+    "input": "report-10.docx",
+    "expected": "報告"
+  },
+  {
+    "input": "report-09.docx",
+    "expected": "報告"
+  },
+  {
+    "input": "report-06.docx",
+    "expected": "報告"
+  },
+  {
+    "input": "contract-07.docx",
+    "expected": "合約"
+  },
+  {
+    "input": "other-04.docx",
+    "expected": "其他"
+  },
+  {
+    "input": "other-07.docx",
+    "expected": "其他"
+  },
+  {
+    "input": "contract-10.docx",
+    "expected": "合約"
+  },
+  {
+    "input": "report-08.docx",
+    "expected": "報告"
+  },
+  {
+    "input": "official-02.docx",
+    "expected": "公文"
+  },
+  {
+    "input": "contract-05.docx",
+    "expected": "合約"
+  },
+  {
+    "input": "contract-06.docx",
+    "expected": "合約"
+  },
+  {
+    "input": "report-04.docx",
+    "expected": "報告"
+  },
+  {
+    "input": "contract-03.docx",
+    "expected": "合約"
+  },
+  {
+    "input": "other-05.docx",
+    "expected": "其他"
+  },
+  {
+    "input": "report-03.docx",
+    "expected": "報告"
+  },
+  {
+    "input": "official-10.docx",
+    "expected": "公文"
+  },
+  {
+    "input": "report-05.docx",
+    "expected": "報告"
+  },
+  {
+    "input": "official-08.docx",
+    "expected": "公文"
+  },
+  {
+    "input": "other-02.docx",
+    "expected": "其他"
+  },
+  {
+    "input": "report-02.docx",
+    "expected": "報告"
+  },
+  {
+    "input": "other-10.docx",
+    "expected": "其他"
+  },
+  {
+    "input": "report-07.docx",
+    "expected": "報告"
+  },
+  {
+    "input": "official-06.docx",
+    "expected": "公文"
+  },
+  {
+    "input": "official-05.docx",
+    "expected": "公文"
+  },
+  {
+    "input": "contract-02.docx",
+    "expected": "合約"
+  },
+  {
+    "input": "report-01.docx",
+    "expected": "報告"
+  }
+]

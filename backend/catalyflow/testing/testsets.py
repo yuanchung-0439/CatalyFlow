@@ -4,7 +4,7 @@ import io
 import json
 import shutil
 import uuid
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO
@@ -105,7 +105,7 @@ def case_file_path(test_set_id: uuid.UUID, filename: str) -> Path:
     return test_set_directory(test_set_id) / (key + (".jpeg" if suffix == ".jpg" else suffix))
 
 
-def save_case_files(test_set_id: uuid.UUID, files: dict[str, BinaryIO]) -> None:
+def save_case_files(test_set_id: uuid.UUID, files: Mapping[str, BinaryIO]) -> None:
     if not files:
         return
     test_set_directory(test_set_id).mkdir(parents=True, exist_ok=False)
