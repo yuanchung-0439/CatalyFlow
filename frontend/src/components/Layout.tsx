@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { NavLink, Outlet } from "react-router-dom";
+import { NavLink, Outlet, useMatch } from "react-router-dom";
 import { ApiError, api } from "../api/client";
 import type { Approval, OllamaStatus } from "../api/types";
 import { guardLeave } from "../unsaved";
@@ -93,9 +93,14 @@ const NAV = [
       </>
     ),
   },
+  {
+    to: "/tests",
+    label: "測試比較",
+    icon: <path d="M3 3v12h12M6.5 12V8m3.5 4V5m3.5 7V7" fill="none" stroke="currentColor" strokeWidth="1.6" />,
+  },
 ];
 
-const PHASE_TWO = ["測試比較", "排程"];
+const PHASE_TWO = ["排程"];
 
 export interface ApprovalQueue {
   pendingApprovals: Approval[] | null;
@@ -116,6 +121,7 @@ export function Brand() {
 }
 
 export function Layout() {
+  const viewingComparison = useMatch("/comparisons/:id") !== null;
   const [pendingApprovals, setPendingApprovals] = useState<Approval[] | null>(null);
   const [pendingError, setPendingError] = useState("");
   const [pendingRevision, setPendingRevision] = useState(0);
@@ -155,7 +161,8 @@ export function Layout() {
         <Brand />
         <div className="nav">
           {NAV.map((item) => (
-            <NavLink key={item.to} to={item.to} end={item.end} onClick={guardLeave}>
+            <NavLink key={item.to} to={item.to} end={item.end} onClick={guardLeave}
+              className={item.to === "/tests" && viewingComparison ? "active" : undefined}>
               <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">{item.icon}</svg>
               {item.label}
               {item.to === "/approvals" && pendingCount > 0 && (

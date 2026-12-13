@@ -2,6 +2,9 @@ import type {
   Approval,
   ApprovalStatus,
   Batch,
+  Comparison,
+  ComparisonDetail,
+  ComparisonRequest,
   FlowDetail,
   FlowSpec,
   FlowStats,
@@ -15,6 +18,8 @@ import type {
   RunEvent,
   StartRunResult,
   Template,
+  TestSet,
+  TestSetDetail,
   ValidationIssue,
 } from "./types";
 
@@ -134,6 +139,19 @@ export const api = {
     request<Approval>(`/approvals/${id}/approve`, json("POST", decision)),
   reject: (id: string, decision: { note?: string } = {}) =>
     request<Approval>(`/approvals/${id}/reject`, json("POST", decision)),
+
+  listTestSets: (flowId: string) => request<TestSet[]>(`/flows/${flowId}/test-sets`),
+  getTestSet: (id: string) => request<TestSetDetail>(`/test-sets/${id}`),
+  uploadTestSet: (flowId: string, name: string, cases: File, files: File[]) => {
+    const form = filesForm(files);
+    form.append("name", name);
+    form.append("cases", cases);
+    return request<TestSet>(`/flows/${flowId}/test-sets`, { method: "POST", body: form });
+  },
+  listComparisons: (flowId: string) => request<Comparison[]>(`/flows/${flowId}/comparisons`),
+  createComparison: (flowId: string, comparison: ComparisonRequest) =>
+    request<Comparison>(`/flows/${flowId}/comparisons`, json("POST", comparison)),
+  getComparison: (id: string) => request<ComparisonDetail>(`/comparisons/${id}`),
 
   listModels: () => request<{ models: string[] }>("/system/models").then((r) => r.models),
   ollamaStatus: () => request<OllamaStatus>("/system/ollama"),

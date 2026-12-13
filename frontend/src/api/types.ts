@@ -185,6 +185,88 @@ export interface Approval {
   expires_at: string;
 }
 
+export interface TestSet {
+  id: string;
+  flow_id: string;
+  name: string;
+  input_kind: "file" | "text";
+  created_at: string;
+}
+
+export interface TestCase {
+  id: string;
+  position: number;
+  input_text: string | null;
+  input_file: string | null;
+  expected: string | null;
+}
+
+export interface TestSetDetail extends TestSet {
+  cases: TestCase[];
+}
+
+export type ScoreMode = "exact" | "contains" | "judge";
+
+export interface ComparisonRequest {
+  test_set_id: string;
+  version_a: number;
+  version_b: number;
+  output_block_id?: string;
+  scoring: { mode: ScoreMode; judge_model?: string };
+}
+
+export interface ComparisonStats {
+  accuracy: number;
+  avg_ms: number;
+  passed: number;
+  scored: number;
+  unscorable: number;
+  execution_failed: number;
+  execution_failed_without_expected: number;
+}
+
+export interface ComparisonSummary {
+  a: ComparisonStats;
+  b: ComparisonStats;
+  regressions: number;
+  improvements: number;
+}
+
+export interface Comparison {
+  id: string;
+  flow_id: string;
+  test_set_id: string;
+  version_a: number;
+  version_b: number;
+  output_block_id: string;
+  scoring: { mode: ScoreMode; judge_model?: string };
+  status: "running" | "done";
+  created_at: string;
+  finished_at: string | null;
+  summary: ComparisonSummary | null;
+}
+
+export interface ComparisonSide {
+  run_id: string;
+  status: RunStatus;
+  assessment: "pending" | "scored" | "unscorable" | "execution_failed";
+  output: string | null;
+  passed: boolean | null;
+  elapsed_ms: number | null;
+}
+
+export interface ComparisonRow {
+  case: TestCase;
+  a: ComparisonSide;
+  b: ComparisonSide;
+  regression: boolean;
+}
+
+export interface ComparisonDetail extends Comparison {
+  items: ComparisonRow[];
+  progress: { scored: number; total: number };
+}
+
 /** SSE 事件：先送 snapshot，之後是步驟事件，最後是 run_end。 */
 export type RunEvent =
   | { type: "snapshot"; status: RunStatus; error: string | null; steps: RunStep[] }
