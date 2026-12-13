@@ -11,6 +11,7 @@ from catalyflow.runner import rawstore
 from catalyflow.runner.events import StepEvent, StepStatus
 from catalyflow.runner.pipeline import execute_run
 from catalyflow.runner.segment_runner import SegmentResult
+from catalyflow.testing.testsets import test_set_directory as dataset_directory
 from tests.pii_scan import find_raw_pii
 from tests.specs import doc_spec, echo_spec
 
@@ -132,7 +133,9 @@ async def test_comparison_scores_and_flags_regressions(client, db, queue, monkey
 async def test_comparison_never_persists_raw_execution_pii(
     client, db, queue, monkeypatch, file_input,
 ):
-    original = "0912-345-678" if file_input else "testing@example.com"
+    pii = ["A123456789", "0912-345-678", "testing@example.com"]
+    original = " ".join(pii)
+    masked = "[身分證字號_1] [手機號碼_1] [Email_1]"
     if file_input:
         from catalyflow.runner import pipeline
 
@@ -141,14 +144,15 @@ async def test_comparison_never_persists_raw_execution_pii(
 
         monkeypatch.setattr(pipeline, "ollama_problem", no_model_problem)
         flow_id = await two_versions(client, doc_spec())
-        filename = f"{original}.txt"
-        test_set_id = await upload(client, flow_id, [{"input": filename, "expected": "文件"}],
+        filename = "02-2345-6789.txt"
+        pii.append("02-2345-6789")
+        test_set_id = await upload(client, flow_id, [{"input": filename, "expected": original}],
                                    [("files", (filename, b"document"))])
 
         def run_case(version, path):
-            if path != "文件":
+            if path != original:
                 assert Path(path).read_bytes() == b"document"
-            return "文件"
+            return original
 
     else:
         flow_id = await two_versions(client)
@@ -162,12 +166,25 @@ async def test_comparison_never_persists_raw_execution_pii(
     assert response.status_code == 201, response.text
     await execute_comparison_runs(db, queue, monkeypatch, run_case)
     await score_jobs(queue)
-    detail = (await client.get(f"/api/comparisons/{response.json()['id']}")).json()
+    detail_response = await client.get(f"/api/comparisons/{response.json()['id']}")
+    detail = detail_response.json()
     assert detail["status"] == "done" and detail["summary"]["a"]["accuracy"] == 1
-    if not file_input:
-        assert detail["items"][0]["a"]["output"] == "[Email_1]"
     async with db() as session:
-        assert await find_raw_pii(session, [original]) == []
+        assert await find_raw_pii(session, pii) == []
+    dataset = await client.get(f"/api/test-sets/{test_set_id}")
+    [case] = dataset.json()["cases"]
+    [row] = detail["items"]
+    assert row["case"] == case and row["a"]["output"] == masked
+    assert case["expected"] == masked
+    assert (case["input_file"] if file_input else case["input_text"]) == (
+        "[電話_1].txt" if file_input else masked
+    )
+    for value in pii:
+        assert value not in detail_response.text and value not in dataset.text
+    directory = dataset_directory(uuid.UUID(test_set_id))
+    for path in directory.iterdir():
+        assert path.stat().st_mode & 0o777 == 0o600
+        assert all(value not in path.name for value in pii)
 
 
 async def test_comparison_settles_unqueued_runs_after_queue_failure(client, db, queue, monkeypatch):

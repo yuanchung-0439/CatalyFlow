@@ -95,3 +95,21 @@ async def test_file_dataset_stores_uploads_and_removes_them_on_delete(client):
     assert case["input_file"] == "掃描.JPG" and case["input_text"] is None
     assert (await client.delete(f"/api/test-sets/{test_set_id}")).status_code == 204
     assert not directory.exists()
+
+
+async def test_text_dataset_originals_are_private_and_removed_on_delete(client):
+    flow_id = await flow_with_spec(client, echo_spec())
+    raw = "testing@example.com"
+    response = await client.post(
+        f"/api/flows/{flow_id}/test-sets",
+        data={"name": "文字案例"},
+        files={"cases": ("cases.csv", f"input,expected\n{raw},{raw}\n")},
+    )
+    assert response.status_code == 201, response.text
+    test_set_id = response.json()["id"]
+    directory = get_settings().data_dir / "testsets" / test_set_id
+    [saved] = directory.iterdir()
+    assert raw in saved.read_text()
+    assert saved.stat().st_mode & 0o777 == 0o600
+    assert (await client.delete(f"/api/test-sets/{test_set_id}")).status_code == 204
+    assert not directory.exists()

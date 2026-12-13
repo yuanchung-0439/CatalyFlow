@@ -45,6 +45,12 @@ async def create_comparison(
     version_a: FlowVersion, version_b: FlowVersion, output_block_id: str, settings: dict[str, str],
 ) -> Comparison:
     cases = await testsets.load_cases(session, test_set.id)
+    try:
+        originals = await asyncio.to_thread(testsets.load_originals, test_set.id)
+    except (OSError, ValueError) as exc:
+        raise ComparisonUnavailable(
+            "無法讀取這份測試集的原始案例，請確認儲存空間或重新上傳測試集。"
+        ) from exc
     comparison = Comparison(
         id=uuid.uuid4(), flow_id=test_set.flow_id, test_set_id=test_set.id,
         version_a=version_a.number, version_b=version_b.number, output_block_id=output_block_id,
@@ -56,10 +62,14 @@ async def create_comparison(
     staged: list[uuid.UUID] = []
     try:
         for case in cases:
-            input_ref = (
-                str(testsets.case_file_path(test_set.id, case.input_file))
-                if case.input_file is not None else (case.input_text or "")
-            )
+            if case.input_file is not None:
+                if case.attachment_name is None:
+                    raise ComparisonUnavailable("找不到測試案例的附件，請重新上傳測試集及附件。")
+                input_ref = str(testsets.test_set_directory(test_set.id) / case.attachment_name)
+            else:
+                input_ref = (
+                    originals[case.position - 1].input if originals else case.input_text or ""
+                )
             for version in (version_a, version_b):
                 run = persist.create_run(
                     session, flow_version_id=version.id, input_kind=test_set.input_kind,
@@ -72,7 +82,7 @@ async def create_comparison(
                 if case.input_text is not None:
                     staged.append(run.id)
                     try:
-                        await rawstore.put_input(run.id, case.input_text)
+                        await rawstore.put_input(run.id, input_ref)
                     except Exception as exc:
                         raise ComparisonUnavailable(
                             "無法暫存測試輸入，請確認 Redis 正在執行後重新比較。"

@@ -126,11 +126,14 @@ async def add_test_set(session: AsyncSession, template: Template, flow_id: uuid.
     raw = (folder / "cases.json").read_bytes()
     cases = testsets.parse_cases("cases.json", raw)
     test_set = testsets.create_test_set(session, flow_id, template.test_set.name, "file")
-    with ExitStack() as stack:
-        files = {c.input: stack.enter_context((folder / c.input).open("rb")) for c in cases}
-        testsets.save_case_files(test_set.id, files)
     await session.flush()  # 先寫入測試集，案例才能引用它
-    testsets.store_cases(session, test_set, cases)
+    names = testsets.store_cases(session, test_set, cases)
+    with ExitStack() as stack:
+        files = {
+            name: stack.enter_context((folder / source).open("rb"))
+            for source, name in names.items()
+        }
+        await asyncio.to_thread(testsets.save_originals, test_set.id, cases, files)
 
 
 async def import_templates(
