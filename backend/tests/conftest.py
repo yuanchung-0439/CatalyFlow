@@ -78,3 +78,16 @@ def pytest_collection_modifyitems(config, items):
     for item in items:
         if "ollama" in item.keywords:
             item.add_marker(skip)
+
+
+@pytest.fixture(autouse=True)
+def _safe_guard(request, monkeypatch):
+    """單元測試不呼叫真的安全模型：預設所有內容都安全（標了 ollama 的測試除外）。"""
+    if "ollama" in request.keywords:
+        return
+    from catalyflow.safety import guard
+
+    async def always_safe(text, client=None):
+        return False
+
+    monkeypatch.setattr(guard, "ollama_classify", always_safe)

@@ -17,11 +17,12 @@ from catalyflow.db.models import FlowVersion, Run
 from catalyflow.db.queries import compile_context
 from catalyflow.db.session import session_factory
 from catalyflow.flowspec.blocks import START_TYPES
-from catalyflow.flowspec.model import BlockType, FlowSpec
+from catalyflow.flowspec.model import Block, BlockType, FlowSpec
 from catalyflow.ollama import list_models, with_default_tag
 from catalyflow.runner import boundaries, persist, rawstore
 from catalyflow.runner.events import StepEvent, StepStatus
 from catalyflow.runner.segment_runner import SegmentResult, humanize_error, run_segment
+from catalyflow.safety.guard import GUARD_MODEL
 
 logger = logging.getLogger(__name__)
 
@@ -41,10 +42,21 @@ async def redis_publish(run_id: uuid.UUID, message: dict[str, Any]) -> None:
     await redis_client().publish(channel(run_id), json.dumps(message, ensure_ascii=False))
 
 
+def _checks_injection(block: Block) -> bool:
+    """這個積木之後會經過提示注入檢查（需要安全模型）。"""
+    if block.type in START_TYPES:
+        return block.settings.get("kind") == "text"
+    if block.type == BlockType.SAFETY:
+        return block.settings.get("injection", True) is not False
+    return block.type == BlockType.DOC_PARSE
+
+
 def models_needed(spec: FlowSpec) -> list[tuple[str, str]]:
     """回傳（積木 id, 模型名稱），依流程順序列出需要 Ollama 的積木。"""
     needed = []
     for block in spec.blocks:
+        if _checks_injection(block):
+            needed.append((block.id, GUARD_MODEL))
         if block.type == BlockType.AGENT:
             needed.append((block.id, str(block.settings.get("model", ""))))
         elif block.type == BlockType.KNOWLEDGE:
@@ -166,9 +178,11 @@ async def _drive(
                     message = "原始輸入已超過保存期限並依規定刪除，請重新送出。"
                     await stop(start, StepStatus.FAILED, message, [])
                 input_value = raw or ""
-                outcome = await boundaries.check_run_input(run_id, input_value)
+                outcome = await boundaries.check_run_input(run_id, input_value, block_id=start)
                 if outcome.action == "block":
                     await stop(start, StepStatus.BLOCKED, outcome.reason or "", all_blocks)
+                if outcome.action == "fail":
+                    await stop(start, StepStatus.FAILED, outcome.reason or "", all_blocks)
             work = [(0, input_value)]
         else:
             gate_id, text = resume
@@ -201,6 +215,8 @@ async def _drive(
                 outcome = await boundaries.handle_boundary(run_id, block, handed)
                 if outcome.action == "block":
                     await stop(boundary, StepStatus.BLOCKED, outcome.reason or "", all_blocks)
+                if outcome.action == "fail":
+                    await stop(boundary, StepStatus.FAILED, outcome.reason or "", all_blocks)
                 if outcome.action == "pause":
                     await on_event(StepEvent(boundary, StepStatus.AWAITING))
                     continue

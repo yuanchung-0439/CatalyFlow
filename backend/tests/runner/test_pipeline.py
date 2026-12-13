@@ -373,7 +373,7 @@ async def test_blocked_boundary_ends_run_without_running_other_branches(
 
 
 async def test_blocked_text_input_never_reaches_the_runner(client, queue, db, monkeypatch):
-    async def block_input(run_id, text):
+    async def block_input(run_id, text, block_id):
         return BoundaryOutcome("block", reason="攔下")
 
     monkeypatch.setattr(boundaries, "check_run_input", block_input)
