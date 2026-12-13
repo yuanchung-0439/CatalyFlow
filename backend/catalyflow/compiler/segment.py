@@ -4,15 +4,16 @@ from dataclasses import dataclass
 from catalyflow.flowspec.model import BlockType, FlowSpec
 
 CUT_AFTER = {BlockType.DOC_PARSE}
-CUT_AROUND = {BlockType.APPROVAL, BlockType.SAFETY}
+GATES = {BlockType.APPROVAL, BlockType.SAFETY}
 
 
 @dataclass
 class Segment:
     index: int
     block_ids: list[str]
-    entry_block: str | None
-    boundary_after: str | None
+    entry_block: str | None  # 這一段的輸入來自哪個切段點；None 表示從流程的起點開始
+    parent: int | None  # 產生這一段輸入的段落
+    exits: list[str]  # 這一段負責產生輸入的切段點
 
 
 def topological_order(spec: FlowSpec) -> list[str]:
@@ -34,31 +35,51 @@ def topological_order(spec: FlowSpec) -> list[str]:
 
 
 def split_segments(spec: FlowSpec) -> list[Segment]:
-    """在文件解析之後、人工審核與安全檢查前後切段。
+    """依切段點把流程切成段落樹。
 
-    驗證已保證切段點位於單一路徑上，因此依拓撲順序遇到切段點就結束目前這一段。
+    每個輸入只能接一條連線，去掉工具連線後流程是一棵樹，所以每塊積木都有唯一的「最近切段點祖先」：
+    文件解析在它之後切段，人工審核與安全檢查在它前後切段（閘道本身不屬於任何一段）。
     工具積木跟著它所連接的 Agent 放在同一段。
     """
     types = {b.id: b.type for b in spec.blocks}
-    tool_owner = {
-        link.source: link.target for link in spec.links if types[link.source] == BlockType.TOOL
-    }
+    parent_of: dict[str, str] = {}
+    tool_owner: dict[str, str] = {}
+    for link in spec.links:
+        if types[link.source] == BlockType.TOOL:
+            tool_owner[link.source] = link.target
+        else:
+            parent_of[link.target] = link.source
     order = [bid for bid in topological_order(spec) if types[bid] != BlockType.TOOL]
 
-    segments: list[Segment] = []
-    current: list[str] = []
-    entry: str | None = None
+    def owner(block_id: str) -> str | None:
+        """往上找最近的切段點；這塊積木屬於該切段點開始的那一段。"""
+        current = parent_of.get(block_id)
+        while current is not None:
+            if types[current] in CUT_AFTER or types[current] in GATES:
+                return current
+            current = parent_of.get(current)
+        return None
+
+    boundaries = [bid for bid in order if types[bid] in CUT_AFTER or types[bid] in GATES]
+    index_of: dict[str | None, int] = {None: 0}
+    for position, boundary in enumerate(boundaries, start=1):
+        index_of[boundary] = position
+    segments = [Segment(0, [], None, None, [])]
+    segments += [Segment(index_of[b], [], b, None, []) for b in boundaries]
+
     for bid in order:
-        if types[bid] in CUT_AROUND:
-            segments.append(Segment(len(segments), current, entry, bid))
-            current, entry = [], bid
-            continue
-        current.append(bid)
-        if types[bid] in CUT_AFTER:
-            segments.append(Segment(len(segments), current, entry, bid))
-            current, entry = [], bid
-    if current:
-        segments.append(Segment(len(segments), current, entry, None))
+        if types[bid] not in GATES:
+            segments[index_of[owner(bid)]].block_ids.append(bid)
+
+    for boundary in boundaries:
+        if types[boundary] in CUT_AFTER:
+            producer = index_of[owner(boundary)]
+        else:
+            upstream = parent_of[boundary]
+            is_boundary = types[upstream] in CUT_AFTER or types[upstream] in GATES
+            producer = index_of[upstream] if is_boundary else index_of[owner(upstream)]
+        segments[index_of[boundary]].parent = producer
+        segments[producer].exits.append(boundary)
 
     for segment in segments:
         owned = [tool for tool, agent in tool_owner.items() if agent in segment.block_ids]

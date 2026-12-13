@@ -126,7 +126,7 @@ async def execute_run(
                 await finish("failed", result.error or "積木執行失敗，請檢查積木設定與輸入後重試。")
                 return
             outputs.update({k: v for k, v in result.outputs.items() if k != "handoff"})
-            current = result.outputs.get("handoff", "")
+            current = next(iter(result.handoffs.values()), "")
         for block in spec.blocks:
             if block.id not in finished_blocks:
                 await on_event(StepEvent(block.id, StepStatus.SKIPPED))

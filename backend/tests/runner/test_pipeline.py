@@ -153,7 +153,7 @@ async def test_second_segment_receives_full_handoff(client, queue, db, tmp_path)
         (await client.post(f"/api/flows/{flow['id']}/runs", files=files)).json()["run_ids"][0]
     )
     handoff = "解析出的長篇文字。" * 7000
-    runner = FakeRunner({0: SegmentResult(outputs={"handoff": handoff})})
+    runner = FakeRunner({0: SegmentResult(handoffs={"dp": handoff})})
     await execute_run(run_id, runner=runner, publish=Published())
     assert len(runner.calls) == 2
     assert runner.calls[0][1].endswith("a.pdf")

@@ -1,5 +1,5 @@
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from catalyflow.compiler.catalog import LANGFLOW_VERSION
@@ -15,7 +15,8 @@ from catalyflow.compiler.segment import Segment, split_segments
 from catalyflow.flowspec.model import BlockType, FlowSpec, ValidationIssue
 from catalyflow.flowspec.validate import validate_flow
 
-SYNTHETIC_NODE = re.compile(r"^seg\d+__(input|handoff)$")
+SYNTHETIC_NODE = re.compile(r"^seg\d+__(input|handoff__.+)$")
+HANDOFF_MARK = "__handoff__"
 
 
 class CompileError(Exception):
@@ -27,8 +28,13 @@ class CompileError(Exception):
 @dataclass
 class CompiledSegment:
     index: int
-    flow: dict[str, Any]
+    flow: dict[str, Any] | None  # 沒有任何積木的段落為 None：輸入原樣交給 passthrough 的切段點
     output_blocks: list[str]
+    block_ids: list[str] = field(default_factory=list)
+    entry_block: str | None = None
+    parent: int | None = None
+    exits: list[str] = field(default_factory=list)
+    passthrough: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -55,6 +61,25 @@ def _compile_segment(
     seg: Segment, spec: FlowSpec, blocks: dict, expansions: dict[str, Expansion]
 ) -> CompiledSegment:
     members = set(seg.block_ids)
+    upstream = {
+        link.target: link for link in spec.links if blocks[link.source].type != BlockType.TOOL
+    }
+    passthrough = [
+        b for b in seg.exits if b in upstream and upstream[b].source == seg.entry_block
+    ]
+    compiled = CompiledSegment(
+        index=seg.index,
+        flow=None,
+        output_blocks=[bid for bid in seg.block_ids if blocks[bid].type == BlockType.OUTPUT],
+        block_ids=list(seg.block_ids),
+        entry_block=seg.entry_block,
+        parent=seg.parent,
+        exits=list(seg.exits),
+        passthrough=passthrough,
+    )
+    if not members:
+        return compiled
+
     nodes = [n for bid in seg.block_ids for n in expansions[bid].nodes]
     edges = [e for bid in seg.block_ids for e in expansions[bid].edges]
     for link in spec.links:
@@ -71,19 +96,25 @@ def _compile_segment(
             if link.source == seg.entry_block and link.target in members:
                 edges += connect(entry, "out", expansions[link.target], link.target_port)
 
-    if seg.boundary_after is not None and seg.boundary_after in members:
-        handoff = make_node(f"seg{seg.index}__handoff", "ChatOutput", {"x": 1600, "y": 0})
+    for boundary in seg.exits:
+        if boundary in passthrough:
+            continue
+        if boundary in members:  # 文件解析：交出它自己的輸出
+            node_id, output = expansions[boundary].exits["out"]
+        else:  # 閘道：交出上游積木接到閘道的那個輸出口
+            link = upstream[boundary]
+            node_id, output = expansions[link.source].exits[link.source_port]
+        handoff_id = f"seg{seg.index}{HANDOFF_MARK}{boundary}"
+        handoff = make_node(handoff_id, "ChatOutput", {"x": 1600, "y": 0})
         nodes.append(handoff)
-        node_id, output = expansions[seg.boundary_after].exits["out"]
         source_node = next(n for n in nodes if n["id"] == node_id)
         edges.append(make_edge(source_node, output, handoff, "input_value"))
 
-    outputs = [bid for bid in seg.block_ids if blocks[bid].type == BlockType.OUTPUT]
-    flow = {
+    compiled.flow = {
         "name": f"CatalyFlow segment {seg.index + 1}",
         "data": {"nodes": nodes, "edges": edges, "viewport": {"x": 0, "y": 0, "zoom": 1}},
     }
-    return CompiledSegment(index=seg.index, flow=flow, output_blocks=outputs)
+    return compiled
 
 
 def flow_stats(spec: FlowSpec, compiled: CompiledFlow) -> dict[str, int]:
@@ -93,6 +124,8 @@ def flow_stats(spec: FlowSpec, compiled: CompiledFlow) -> dict[str, int]:
     """
     components = links = 0
     for segment in compiled.segments:
+        if segment.flow is None:
+            continue
         data = segment.flow["data"]
         components += sum(1 for n in data["nodes"] if not SYNTHETIC_NODE.match(n["id"]))
         links += sum(1 for e in data["edges"] if not SYNTHETIC_NODE.match(e["target"]))

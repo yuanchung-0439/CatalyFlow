@@ -10,7 +10,7 @@ from typing import Any
 
 from lfx.run.base import RunError
 
-from catalyflow.compiler.compile import SYNTHETIC_NODE, CompiledSegment
+from catalyflow.compiler.compile import HANDOFF_MARK, SYNTHETIC_NODE, CompiledSegment
 from catalyflow.compiler.expand import block_id_of
 from catalyflow.config import get_settings
 from catalyflow.runner.events import StepEvent, StepStatus
@@ -28,6 +28,7 @@ UNREACHABLE = ("connection refused", "connecterror", "failed to connect", "canno
 @dataclass
 class SegmentResult:
     outputs: dict[str, str] = field(default_factory=dict)
+    handoffs: dict[str, str] = field(default_factory=dict)  # 切段點 id → 交給下一段的文字
     failed_block: str | None = None
     error: str | None = None
 
@@ -142,6 +143,7 @@ def _message_text(build_data: dict[str, Any]) -> str | None:
 async def run_segment(
     seg: CompiledSegment, input_value: str, on_event: OnEvent, execute: Execute = lfx_execute
 ) -> SegmentResult:
+    assert seg.flow is not None, "沒有積木的段落不需要執行"
     nodes_of: dict[str, set[str]] = {}
     doc_parse_blocks = set()
     for node in seg.flow["data"]["nodes"]:
@@ -173,8 +175,8 @@ async def run_segment(
             node_id = build.get("id", "")
             text = _message_text(build)
             if SYNTHETIC_NODE.match(node_id):
-                if node_id.endswith("__handoff") and text is not None:
-                    result.outputs["handoff"] = text
+                if HANDOFF_MARK in node_id and text is not None:
+                    result.handoffs[node_id.split(HANDOFF_MARK, 1)[1]] = text
                 return
             block = block_id_of(node_id)
             if block not in nodes_of:

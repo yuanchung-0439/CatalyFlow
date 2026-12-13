@@ -62,8 +62,8 @@ def test_doc_parse_splits_into_two_segments():
     compiled = compile_flow(doc_flow(), CTX)
     assert len(compiled.segments) == 2
     first, second = compiled.segments
-    assert "seg0__handoff" in node_ids(first)
-    assert ("dp__text", "seg0__handoff") in edge_pairs(first)
+    assert "seg0__handoff__dp" in node_ids(first)
+    assert ("dp__text", "seg0__handoff__dp") in edge_pairs(first)
     assert "seg1__input" in node_ids(second)
     assert ("seg1__input", "a__agent") in edge_pairs(second)
     assert second.output_blocks == ["o1"]
@@ -115,3 +115,96 @@ def test_agent_has_no_hidden_date_tool():
     agent = next(n for n in compile_flow(simple(), CTX).segments[0].flow["data"]["nodes"]
                  if n["data"]["type"] == "Agent")
     assert agent["data"]["node"]["template"]["add_current_date_tool"]["value"] is False
+
+
+def branch_approval_flow():
+    """parse 之後分兩路，只有 a1 那一路接人工審核。"""
+    return FlowSpec(
+        blocks=[
+            blk("in", "input", kind="file"),
+            blk("dp", "doc_parse"),
+            blk("a1", "agent", instructions="x", model="m"),
+            blk("ap", "approval"),
+            blk("o1", "output"),
+            blk("a2", "agent", instructions="y", model="m"),
+            blk("o2", "output"),
+        ],
+        links=[ln("in", "dp"), ln("dp", "a1"), ln("a1", "ap"), ln("ap", "o1"),
+               ln("dp", "a2"), ln("a2", "o2")],
+    )
+
+
+def shape(segments):
+    return [(set(s.block_ids), s.entry_block, s.parent, s.exits) for s in segments]
+
+
+def test_approval_on_a_branch_makes_a_segment_tree():
+    assert shape(split_segments(branch_approval_flow())) == [
+        ({"in", "dp"}, None, None, ["dp"]),
+        ({"a1", "a2", "o2"}, "dp", 0, ["ap"]),
+        ({"o1"}, "ap", 1, []),
+    ]
+
+
+def test_gate_handoff_comes_from_its_upstream_block():
+    compiled = compile_flow(branch_approval_flow(), CTX)
+    middle = compiled.segments[1]
+    assert middle.exits == ["ap"] and middle.passthrough == []
+    assert ("a1__agent", "seg1__handoff__ap") in edge_pairs(middle)
+    last = compiled.segments[2]
+    assert ("seg2__input", "o1__chat") in edge_pairs(last)
+    assert last.output_blocks == ["o1"]
+
+
+def test_gate_on_condition_false_port_takes_the_false_output():
+    spec = FlowSpec(
+        blocks=[blk("in", "input", kind="text"),
+                blk("c", "condition", mode="contains", value="合約"),
+                blk("ap", "approval"), blk("o1", "output"), blk("o2", "output")],
+        links=[ln("in", "c"), ln("c", "ap", source_port="false"), ln("ap", "o1"),
+               ln("c", "o2", source_port="true")],
+    )
+    first = compile_flow(spec, CTX).segments[0]
+    edge = next(e for e in first.flow["data"]["edges"] if e["target"] == "seg0__handoff__ap")
+    assert edge["source"].startswith("c__") and "false_result" in edge["sourceHandle"]
+
+
+def test_gate_right_after_doc_parse_is_a_passthrough():
+    spec = FlowSpec(
+        blocks=[blk("in", "input", kind="file"), blk("dp", "doc_parse"), blk("sf", "safety"),
+                blk("a", "agent", instructions="x", model="m"), blk("o", "output")],
+        links=[ln("in", "dp"), ln("dp", "sf"), ln("sf", "a"), ln("a", "o")],
+    )
+    segments = compile_flow(spec, CTX).segments
+    assert shape(segments) == [
+        ({"in", "dp"}, None, None, ["dp"]),
+        (set(), "dp", 0, ["sf"]),
+        ({"a", "o"}, "sf", 1, []),
+    ]
+    assert segments[1].flow is None and segments[1].passthrough == ["sf"]
+
+
+def test_gate_after_gate_is_a_passthrough():
+    spec = FlowSpec(
+        blocks=[blk("in", "input", kind="text"), blk("a", "agent", instructions="x", model="m"),
+                blk("ap1", "approval"), blk("ap2", "approval"), blk("o", "output")],
+        links=[ln("in", "a"), ln("a", "ap1"), ln("ap1", "ap2"), ln("ap2", "o")],
+    )
+    segments = compile_flow(spec, CTX).segments
+    assert shape(segments) == [
+        ({"in", "a"}, None, None, ["ap1"]),
+        (set(), "ap1", 0, ["ap2"]),
+        ({"o"}, "ap2", 1, []),
+    ]
+    assert segments[1].passthrough == ["ap2"]
+
+
+def test_segment_tree_flows_load_and_are_deterministic():
+    first = compile_flow(branch_approval_flow(), CTX)
+    second = compile_flow(branch_approval_flow(), CTX)
+    flows = [json.dumps([s.flow for s in c.segments]) for c in (first, second)]
+    assert flows[0] == flows[1]
+    for segment in first.segments:
+        if segment.flow is not None:
+            load_flow_from_json(segment.flow)
+

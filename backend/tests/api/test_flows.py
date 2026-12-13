@@ -273,3 +273,18 @@ async def test_flow_stats_returns_issues_for_uncompilable_version(
     elif invalid_value == "knowledge_base_id":
         assert "知識庫" in issues[0]["message"] and "重新選擇" in issues[0]["message"]
     assert (await client.get(url, params={"version": 1})).status_code == 200
+
+
+async def test_gate_flow_export_explains_each_segment(client):
+
+    spec = {"format_version": 1,
+            "blocks": [block("in", "input", kind="text"),
+                       block("ag", "agent", instructions="x", model="qwen3:4b-instruct"),
+                       block("ap", "approval"), block("out", "output")],
+            "links": [link("in", "ag"), link("ag", "ap"), link("ap", "out")]}
+    flow_id = (await client.post("/api/flows", json={"name": "審核", "spec": spec})).json()["id"]
+    response = await client.get(f"/api/flows/{flow_id}/export")
+    archive = zipfile.ZipFile(io.BytesIO(response.content))
+    assert sorted(archive.namelist()) == ["README.txt", "segment-1.json", "segment-2.json"]
+    readme = archive.read("README.txt").decode()
+    assert "人工審核" in readme and "segment-2.json" in readme

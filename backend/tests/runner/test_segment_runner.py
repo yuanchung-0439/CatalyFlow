@@ -199,3 +199,11 @@ def test_url_tool_cannot_reach_private_addresses():
     for url in private:
         with pytest.raises(SSRFProtectionError):
             validate_url_for_ssrf(url, warn_only=False)
+
+
+async def test_handoff_nodes_report_text_per_boundary():
+    seg = fake_segment(["a__agent", "seg0__handoff__ap"])
+    script = [("build_start", {"id": "a__agent"}), end("a__agent", "答案"),
+              end("seg0__handoff__ap", "答案")]
+    _, result = await collect(seg, script)
+    assert result.handoffs == {"ap": "答案"}
