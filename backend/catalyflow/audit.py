@@ -4,6 +4,7 @@ record_audit 是寫入審計紀錄的唯一入口，所有字串都先遮罩個�
 """
 
 import uuid
+from datetime import datetime
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -42,6 +43,7 @@ async def record_audit(
     flow_id: uuid.UUID | None = None,
     actor: str = "system",
     detail: dict[str, Any] | None = None,
+    now: datetime | None = None,
 ) -> None:
     if kind not in AUDIT_KINDS:
         raise ValueError(f"未知的審計類型：{kind}")
@@ -50,6 +52,7 @@ async def record_audit(
     session.add(
         AuditEvent(
             kind=kind,
+            created_at=now,
             run_id=run_id,
             flow_id=flow_id,
             actor=actor,

@@ -6,6 +6,21 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from catalyflow.compiler.expand import CompileContext
 from catalyflow.config import get_settings
 from catalyflow.db.models import Flow, FlowVersion, KnowledgeBase
+from catalyflow.flowspec.model import FlowSpec
+from catalyflow.flowspec.schedule import ORIGINAL_TEXT, protect_schedule_text, schedule_block
+
+
+def new_flow_version(flow_id: uuid.UUID, number: int, spec: FlowSpec) -> FlowVersion:
+    version_id = uuid.uuid4()
+    data = spec.model_dump(mode="json")
+    block = schedule_block(spec)
+    if block is not None:
+        for item in data["blocks"]:
+            if item["id"] == block.id:
+                item["settings"].pop(ORIGINAL_TEXT, None)
+                break
+        protect_schedule_text(version_id, data)
+    return FlowVersion(id=version_id, flow_id=flow_id, number=number, spec=data)
 
 
 async def knowledge_base_collections(session: AsyncSession) -> dict[str, str]:

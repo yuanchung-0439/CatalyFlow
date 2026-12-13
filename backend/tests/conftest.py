@@ -44,13 +44,21 @@ class FakeQueue:
     def __init__(self):
         self.jobs = []
 
-    async def enqueue(self, name, *args):
-        self.jobs.append((name, *args))
+    async def enqueue(self, name, *args, defer_seconds=None):
+        self.jobs.append((name, *args) if defer_seconds is None else (name, *args, defer_seconds))
 
 
 @pytest.fixture
 def queue():
     return FakeQueue()
+
+
+@pytest.fixture
+def scheduler_queue(queue, monkeypatch):
+    from catalyflow import scheduler
+
+    monkeypatch.setattr(scheduler, "get_queue", lambda: queue)
+    return queue
 
 
 @pytest.fixture

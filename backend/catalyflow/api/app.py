@@ -13,7 +13,9 @@ from catalyflow.api import (
     flows,
     hooks,
     kb,
+    notifications,
     runs,
+    schedules,
     system,
     templates,
     tests,
@@ -45,6 +47,8 @@ def create_app() -> FastAPI:
     app.include_router(tests.router, prefix="/api")
     app.include_router(hooks.router, prefix="/api")
     app.include_router(dashboard.router, prefix="/api")
+    app.include_router(schedules.router, prefix="/api")
+    app.include_router(notifications.router, prefix="/api")
 
     @app.exception_handler(IssuesError)
     async def handle_issues(_: Request, exc: IssuesError) -> JSONResponse:
