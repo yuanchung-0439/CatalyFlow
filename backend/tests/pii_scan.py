@@ -6,7 +6,6 @@ from sqlalchemy import text
 # 知識庫的向量資料表存放上傳文件的段落
 EXCLUDED_TABLES = {
     "alembic_version", "langchain_pg_embedding", "langchain_pg_collection",
-    "test_cases",  # 測試案例保存使用者上傳的原始資料集，供兩個版本重複執行。
 }
 
 

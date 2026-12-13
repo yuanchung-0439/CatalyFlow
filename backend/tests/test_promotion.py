@@ -8,7 +8,10 @@ from tests.specs import echo_spec
 
 
 def stats(accuracy):
-    return {"accuracy": accuracy, "avg_ms": 10, "passed": 0, "scored": 10}
+    return {
+        "accuracy": accuracy, "avg_ms": 10, "passed": 0, "scored": 10,
+        "unscorable": 0, "execution_failed": 0, "execution_failed_without_expected": 0,
+    }
 
 
 async def new_flow(client, versions=1):
@@ -87,7 +90,7 @@ async def test_regression_blocks_until_forced_with_a_reason(client, db):
     test_set_id = await add_test_set(db, flow_id)
     comparison_id = await add_comparison(db, flow_id, test_set_id, 1, 2, regressions=1)
     result = await check(client, flow_id, 2)
-    assert not result["allowed"] and result["code"] == "regressions"
+    assert not result["allowed"] and result["code"] == "regression"
     assert result["comparison_id"] == str(comparison_id)
     assert (await promote(client, flow_id, 2, "   ")).status_code == 409
     response = await promote(client, flow_id, 2, "退步的那筆是預期結果寫錯")
@@ -109,7 +112,9 @@ async def test_score_drop_blocks(client, db):
     flow_id = await new_flow(client, versions=2)
     test_set_id = await add_test_set(db, flow_id)
     await add_comparison(db, flow_id, test_set_id, 1, 2, acc_a=0.9, acc_b=0.8)
-    assert (await check(client, flow_id, 2))["code"] == "score_drop"
+    assert (await check(client, flow_id, 2))["code"] == "regression"
+    assert (await promote(client, flow_id, 2)).status_code == 409
+    assert (await promote(client, flow_id, 2, "已確認整體分數下降")).status_code == 200
 
 
 async def test_clean_comparison_promotes_and_pins_the_gate_test_set(client, db):
@@ -132,6 +137,25 @@ async def test_stale_comparison_cannot_promote_after_live_changed(client, db):
     assert (await promote(client, flow_id, 3)).status_code == 200
     result = await check(client, flow_id, 2)
     assert result["code"] == "needs_comparison" and not result["allowed"]
+    response = await promote(client, flow_id, 2, "沿用先前的比較")
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "needs_comparison"
+    assert await live_of(client, flow_id) == [3]
+
+
+async def test_comparison_without_assessment_counts_must_be_rerun(client, db):
+    flow_id = await new_flow(client, versions=2)
+    test_set_id = await add_test_set(db, flow_id)
+    comparison_id = await add_comparison(db, flow_id, test_set_id, 1, 2)
+    async with db() as session:
+        comparison = await session.get(Comparison, comparison_id)
+        comparison.summary = {
+            "a": {"accuracy": 1}, "b": {"accuracy": 1}, "regressions": 0, "improvements": 0,
+        }
+        await session.commit()
+    result = await check(client, flow_id, 2)
+    assert result["code"] == "incomplete" and not result["allowed"]
+    assert (await promote(client, flow_id, 2, "沿用既有比較")).status_code == 409
 
 
 async def test_promoting_the_live_version_is_rejected(client):

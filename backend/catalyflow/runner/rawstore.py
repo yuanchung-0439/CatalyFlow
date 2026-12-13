@@ -34,6 +34,20 @@ async def get_input(run_id: uuid.UUID) -> str | None:
     return value
 
 
+def comparison_output_key(run_id: uuid.UUID) -> str:
+    return f"{PREFIX}:comparison:{run_id}"
+
+
+async def put_comparison_output(run_id: uuid.UUID, output: str) -> None:
+    seconds = get_settings().raw_input_ttl_hours * 3600
+    await redis_client().set(comparison_output_key(run_id), output, ex=seconds)
+
+
+async def take_comparison_output(run_id: uuid.UUID) -> str | None:
+    value: str | None = await redis_client().getdel(comparison_output_key(run_id))
+    return value
+
+
 async def put_pending(
     run_id: uuid.UUID, gate_id: str, text: str, originals: dict[str, str]
 ) -> None:

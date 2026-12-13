@@ -354,7 +354,7 @@ async def promote_version(
         raise HTTPException(400, f"第 {number} 版已經是上線版。")
     check = await promotion_check(session, flow, candidate)
     reason = (body.force_reason or "").strip()
-    if not check.allowed and not reason:
+    if not check.allowed and (check.code != "regression" or not reason):
         raise HTTPException(409, asdict(check) | {"comparison_id": _str(check.comparison_id),
                                                    "test_set_id": _str(check.test_set_id)})
     await set_live(session, flow, candidate, check=check, reason=reason or None)

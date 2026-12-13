@@ -14,7 +14,7 @@ from catalyflow.flowspec.model import FlowSpec
 from catalyflow.flowspec.validate import validate_flow
 from catalyflow.runner.pipeline import execute_run
 from catalyflow.templates import import_templates, load_templates, with_knowledge_base
-from catalyflow.testing.testsets import case_file_path
+from catalyflow.testing.testsets import test_set_directory as dataset_directory
 from tests.pdf import text_pdf
 
 TEMPLATES = get_settings().templates_dir
@@ -85,7 +85,7 @@ async def test_import_twice_creates_each_flow_once(db, queue):
         specs = (await session.scalars(select(FlowVersion.spec))).all()
     assert test_set.name == "文件分類 40 份" and test_set.flow_id == doc_flow.id
     assert test_set.input_kind == "file" and len(cases) == 40
-    assert all(case_file_path(test_set.id, c.input_file).is_file() for c in cases)
+    assert all((dataset_directory(test_set.id) / c.attachment_name).is_file() for c in cases)
     knowledge = [b for s in specs for b in s["blocks"] if b["type"] == "knowledge"]
     assert [b["settings"]["knowledge_base_id"] for b in knowledge] == [str(kb.id)]
     assert [job[0] for job in queue.jobs] == ["ingest_document"]

@@ -12,7 +12,7 @@ from catalyflow.db.models import Comparison, Flow, FlowVersion, TestSet, Version
 from catalyflow.safety.pii import mask_pii
 
 CheckCode = Literal[
-    "ok", "first_version", "no_test_sets", "needs_comparison", "score_drop", "regressions"
+    "ok", "first_version", "no_test_sets", "needs_comparison", "incomplete", "regression"
 ]
 
 
@@ -64,21 +64,46 @@ async def promotion_check(
             test_set_id=gate.id,
         )
     summary = comparison.summary
-    a, b = summary["a"]["accuracy"], summary["b"]["accuracy"]
+    baseline, candidate_stats = summary["a"], summary["b"]
     found = dict(comparison_id=comparison.id, test_set_id=gate.id)
+    if (
+        "unscorable" not in baseline or "unscorable" not in candidate_stats
+        or "execution_failed_without_expected" not in candidate_stats
+    ):
+        return PromotionCheck(
+            False, "incomplete",
+            "這份比較缺少評分狀態，請用目前上線版重新比較後再上線。",
+            **found,
+        )
+    if candidate_stats["execution_failed_without_expected"]:
+        return PromotionCheck(
+            False, "incomplete",
+            f"v{candidate.number} 有案例執行失敗且缺少預期答案，"
+            "請檢查執行錯誤、補上預期答案後重新比較。",
+            **found,
+        )
+    if baseline["unscorable"] or candidate_stats["unscorable"]:
+        return PromotionCheck(
+            False, "incomplete",
+            "比較中有案例無法評分，請確認每筆案例的預期答案、Redis 原文暫存與 "
+            "Ollama 評審模型後重新比較。",
+            **found,
+        )
+    a, b = baseline["accuracy"], candidate_stats["accuracy"]
     if b < a:
         return PromotionCheck(
             False,
-            "score_drop",
+            "regression",
             f"v{candidate.number} 在「{gate.name}」上的正確率 {b:.0%}，"
-            f"低於上線版 v{live.number} 的 {a:.0%}。",
+            f"低於上線版 v{live.number} 的 {a:.0%}。請修正後重新比較，或附理由強制上線。",
             **found,
         )
     if summary["regressions"] > 0:
         return PromotionCheck(
             False,
-            "regressions",
-            f"v{candidate.number} 有 {summary['regressions']} 筆案例由通過變成不通過。",
+            "regression",
+            f"v{candidate.number} 有 {summary['regressions']} 筆案例由通過變成不通過。"
+            "請修正後重新比較，或附理由強制上線。",
             **found,
         )
     return PromotionCheck(

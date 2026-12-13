@@ -1,11 +1,11 @@
 import csv
-import hashlib
 import io
 import json
+import os
 import shutil
 import uuid
 from collections.abc import Iterator, Mapping
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import BinaryIO
 
@@ -14,7 +14,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from catalyflow.config import get_settings
 from catalyflow.db.models import TestCase, TestSet
-from catalyflow.safety.pii import mask_pii
+from catalyflow.safety.pii import mask_optional, mask_pii
+from catalyflow.uploads import SUPPORTED_EXTENSIONS
 
 MAX_CASES = 500
 EMPTY_CASES = "測試集沒有任何案例，請確認 CSV 有標題列 input,expected。"
@@ -98,20 +99,28 @@ def test_set_directory(test_set_id: uuid.UUID) -> Path:
     return get_settings().data_dir.resolve() / "testsets" / str(test_set_id)
 
 
-def case_file_path(test_set_id: uuid.UUID, filename: str) -> Path:
-    # 執行紀錄會保存檔案路徑，使用由檔名推導的雜湊值避免存入原始檔名。
-    key = hashlib.sha256(filename.encode()).hexdigest()
-    suffix = Path(filename).suffix.lower()
-    return test_set_directory(test_set_id) / (key + (".jpeg" if suffix == ".jpg" else suffix))
+def _private_file(path: str, flags: int) -> int:
+    return os.open(path, flags, 0o600)
 
 
-def save_case_files(test_set_id: uuid.UUID, files: Mapping[str, BinaryIO]) -> None:
-    if not files:
-        return
-    test_set_directory(test_set_id).mkdir(parents=True, exist_ok=False)
-    for filename, source in files.items():
-        with case_file_path(test_set_id, filename).open("wb") as target:
+def save_originals(
+    test_set_id: uuid.UUID, cases: list[CaseInput], files: Mapping[str, BinaryIO],
+) -> None:
+    directory = test_set_directory(test_set_id)
+    directory.mkdir(mode=0o700, parents=True)
+    with open(directory / "cases.json", "x", encoding="utf-8", opener=_private_file) as target:
+        json.dump([asdict(case) for case in cases], target, ensure_ascii=False)
+    for name, source in files.items():
+        with open(directory / name, "xb", opener=_private_file) as target:
             shutil.copyfileobj(source, target)
+
+
+def load_originals(test_set_id: uuid.UUID) -> list[CaseInput] | None:
+    try:
+        with (test_set_directory(test_set_id) / "cases.json").open(encoding="utf-8") as source:
+            return [CaseInput(**case) for case in json.load(source)]
+    except FileNotFoundError:
+        return None
 
 
 def create_test_set(session: AsyncSession, flow_id: uuid.UUID, name: str, kind: str) -> TestSet:
@@ -120,18 +129,24 @@ def create_test_set(session: AsyncSession, flow_id: uuid.UUID, name: str, kind: 
     return test_set
 
 
-def store_cases(session: AsyncSession, test_set: TestSet, cases: list[CaseInput]) -> None:
+def store_cases(
+    session: AsyncSession, test_set: TestSet, cases: list[CaseInput],
+) -> dict[str, str]:
     is_file = test_set.input_kind == "file"
-    session.add_all([
-        TestCase(
+    names: dict[str, str] = {}
+    for position, case in enumerate(cases, start=1):
+        if is_file and case.input not in names:
+            suffix = next(ext for ext in SUPPORTED_EXTENSIONS if case.input.lower().endswith(ext))
+            names[case.input] = f"case-{position}" + (".jpeg" if suffix == ".jpg" else suffix)
+        session.add(TestCase(
             test_set_id=test_set.id,
             position=position,
-            input_text=None if is_file else case.input,
-            input_file=case.input if is_file else None,
-            expected=case.expected,
-        )
-        for position, case in enumerate(cases, start=1)
-    ])
+            input_text=None if is_file else mask_pii(case.input),
+            input_file=mask_pii(case.input) if is_file else None,
+            attachment_name=names.get(case.input),
+            expected=mask_optional(case.expected),
+        ))
+    return names
 
 
 async def load_cases(session: AsyncSession, test_set_id: uuid.UUID) -> list[TestCase]:

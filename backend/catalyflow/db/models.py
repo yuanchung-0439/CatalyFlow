@@ -203,6 +203,7 @@ class TestCase(Base):
     position: Mapped[int] = mapped_column(Integer)
     input_text: Mapped[str | None] = mapped_column(Text)
     input_file: Mapped[str | None] = mapped_column(Text)
+    attachment_name: Mapped[str | None] = mapped_column(Text)
     expected: Mapped[str | None] = mapped_column(Text)
 
 

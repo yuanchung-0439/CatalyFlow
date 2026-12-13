@@ -1,5 +1,6 @@
 """個資原文不得寫進資料庫（設計文件 9.4）。"""
 
+import hashlib
 import os
 import uuid
 
@@ -10,9 +11,12 @@ from sqlalchemy import text as sql
 
 from catalyflow.config import get_settings
 from catalyflow.db.models import Run
+from catalyflow.db.models import TestCase as SavedTestCase
+from catalyflow.db.models import TestSet as SavedTestSet
 from catalyflow.runner import rawstore
 from catalyflow.runner.pipeline import execute_run
 from catalyflow.runner.segment_runner import SegmentResult
+from catalyflow.testing.testsets import test_set_directory as dataset_directory
 from tests.pii_scan import find_raw_pii
 from tests.runner.test_pipeline import FakeRunner, Published
 from tests.specs import echo_spec
@@ -135,3 +139,36 @@ async def test_approval_instructions_and_force_reason_are_masked(client, queue, 
             select(VersionPromotion).where(VersionPromotion.reason.is_not(None)))).one()
     assert approval.instructions == "有問題請打 [手機號碼_1] 找 [身分證字號_1]"
     assert promotion.reason == "客戶 [身分證字號_1] 急件，電話 [手機號碼_1]"
+
+
+async def test_migration_masks_existing_test_cases(client, db):
+    flow = await client.post("/api/flows", json={"name": "測試流程", "spec": echo_spec()})
+    flow_id = uuid.UUID(flow.json()["id"])
+    async with db() as session:
+        text_set = SavedTestSet(flow_id=flow_id, name="文字案例", input_kind="text")
+        file_set = SavedTestSet(flow_id=flow_id, name="附件案例", input_kind="file")
+        session.add_all([text_set, file_set])
+        await session.flush()
+        session.add_all([
+            SavedTestCase(test_set_id=text_set.id, position=1, input_text=RAW, expected=RAW),
+            SavedTestCase(test_set_id=file_set.id, position=1, input_file="02-2345-6789.txt"),
+        ])
+        await session.commit()
+    filename = "02-2345-6789.txt"
+    directory = dataset_directory(file_set.id)
+    directory.mkdir(parents=True)
+    legacy_attachment = directory / (hashlib.sha256(filename.encode()).hexdigest() + ".txt")
+    legacy_attachment.write_bytes(b"document")
+    legacy_attachment.chmod(0o644)
+    config = Config(os.path.join(os.path.dirname(os.path.dirname(__file__)), "alembic.ini"))
+    config.attributes["database_url"] = get_settings().sync_database_url
+    command.downgrade(config, "0008")
+    command.upgrade(config, "head")
+    async with db() as session:
+        assert await find_raw_pii(session, [*NEEDLES, "02-2345-6789"]) == []
+        cases = {case.test_set_id: case for case in await session.scalars(select(SavedTestCase))}
+        assert cases[text_set.id].expected == "我的身分證 [身分證字號_1]，電話 [手機號碼_1]"
+        assert cases[text_set.id].input_text == cases[text_set.id].expected
+        assert cases[file_set.id].input_file == "[電話_1].txt"
+        assert cases[file_set.id].attachment_name == legacy_attachment.name
+        assert legacy_attachment.stat().st_mode & 0o777 == 0o600

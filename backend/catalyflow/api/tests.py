@@ -20,6 +20,7 @@ from catalyflow.api.runs import Queue, check_upload, start_kind
 from catalyflow.config import get_settings
 from catalyflow.db.models import Comparison, TestCase, TestSet
 from catalyflow.flowspec.model import BlockType, FlowSpec
+from catalyflow.safety.pii import mask_pii
 from catalyflow.testing import compare, testsets
 from catalyflow.testing.scoring import ScoreMode
 
@@ -90,15 +91,19 @@ def validate_files(
 
     files: dict[str, BinaryIO] = {}
     for upload in uploads:
-        check_upload(upload, upload.size or 0)
+        try:
+            check_upload(upload, upload.size or 0)
+        except HTTPException as exc:
+            raise HTTPException(exc.status_code, mask_pii(exc.detail)) from exc
         filename = upload.filename or ""
         if filename in files:
-            raise HTTPException(400, f"附件「{filename}」重複，請為每個不同檔案使用不同名稱。")
+            name = mask_pii(filename)
+            raise HTTPException(400, f"附件「{name}」重複，請為每個不同檔案使用不同名稱。")
         files[filename] = upload.file
     required = list(dict.fromkeys(case.input for case in cases))
     missing = [name for name in required if name not in files]
     if missing:
-        names = "、".join(f"「{name}」" for name in missing)
+        names = mask_pii("、".join(f"「{name}」" for name in missing))
         raise HTTPException(400, f"缺少附件 {names}。請一併上傳這些檔案，檔名須與 input 欄相同。")
     return {name: files[name] for name in required}
 
@@ -133,8 +138,9 @@ async def upload_test_set(flow_id: uuid.UUID, request: Request, session: Session
         test_set = testsets.create_test_set(session, flow_id, name.strip(), kind)
         try:
             await session.flush()
-            testsets.store_cases(session, test_set, cases)
-            await asyncio.to_thread(testsets.save_case_files, test_set.id, files)
+            names = testsets.store_cases(session, test_set, cases)
+            attachments = {names[name]: source for name, source in files.items()}
+            await asyncio.to_thread(testsets.save_originals, test_set.id, cases, attachments)
             await session.commit()
         except Exception as exc:
             await asyncio.to_thread(shutil.rmtree, testsets.test_set_directory(test_set.id), True)
@@ -171,15 +177,15 @@ async def delete_test_set(test_set_id: uuid.UUID, session: Session) -> None:
     )
     if in_use is not None:
         raise HTTPException(409, "已有版本比較使用這份測試集。請保留此測試集，或另建一份測試集。")
+    try:
+        await asyncio.to_thread(shutil.rmtree, testsets.test_set_directory(test_set_id))
+    except FileNotFoundError:
+        pass
+    except OSError as exc:
+        message = "無法刪除測試集的原始檔案，請確認檔案儲存空間權限後重試。"
+        raise HTTPException(503, message) from exc
     await testsets.delete_test_set(session, test_set)
     await session.commit()
-    if test_set.input_kind == "file":
-        try:
-            await asyncio.to_thread(shutil.rmtree, testsets.test_set_directory(test_set_id))
-        except FileNotFoundError:
-            pass
-        except OSError:
-            logger.exception("無法刪除測試集 %s 的附件，請檢查檔案儲存空間權限。", test_set_id)
 
 
 class ScoringRequest(BaseModel):
@@ -219,6 +225,7 @@ class ComparisonOut(BaseModel):
 class ComparisonSide(BaseModel):
     run_id: uuid.UUID
     status: str
+    assessment: compare.Assessment
     output: str | None
     passed: bool | None
     elapsed_ms: int | None
@@ -294,11 +301,13 @@ async def get_comparison(comparison_id: uuid.UUID, session: Session) -> Comparis
     scored = 0
     for _, case, item, run, output in rows:
         _, sides = by_case.setdefault(case.id, (case, {}))
+        assessment = compare.assessment(item, run.status, has_expected=case.expected is not None)
         sides[item.version] = ComparisonSide(
-            run_id=run.id, status=run.status, output=output, passed=item.passed,
+            run_id=run.id, status=run.status, assessment=assessment, output=output,
+            passed=item.passed,
             elapsed_ms=compare.elapsed_ms(run.started_at, run.finished_at),
         )
-        if item.passed is not None or (case.expected is None and run.status == "done"):
+        if assessment != "pending":
             scored += 1
     items = []
     for case, sides in by_case.values():
