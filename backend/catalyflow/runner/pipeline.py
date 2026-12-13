@@ -77,7 +77,10 @@ async def ollama_problem(spec: FlowSpec) -> tuple[str, str] | None:
         installed = {with_default_tag(name) for name in await list_models()}
     except httpx.HTTPError:
         url = get_settings().ollama_url
-        return needed[0][0], f"無法連線到 Ollama（{url}），請確認 Ollama 正在執行"
+        models = "、".join(dict.fromkeys(model for _, model in needed))
+        return needed[0][0], (
+            f"無法連線到 Ollama（{url}），請確認 Ollama 正在執行。這個流程需要的模型：{models}"
+        )
     for block_id, model in needed:
         if with_default_tag(model) not in installed:
             return block_id, f"模型 {model} 尚未下載，請執行 ollama pull {model}"
