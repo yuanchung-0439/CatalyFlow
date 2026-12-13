@@ -17,6 +17,7 @@ from catalyflow.db.models import Flow, FlowVersion, KbDocument, KnowledgeBase
 from catalyflow.db.session import session_factory
 from catalyflow.flowspec.model import BlockType, FlowSpec
 from catalyflow.kb import ingest
+from catalyflow.promotion import set_live
 from catalyflow.queue import JobQueue, get_queue
 
 logger = logging.getLogger(__name__)
@@ -144,9 +145,12 @@ async def import_templates(
             )
             if flow_id is None:
                 continue
-            session.add(
-                FlowVersion(flow_id=flow_id, number=1, spec=checked.model_dump(mode="json"))
-            )
+            first = FlowVersion(flow_id=flow_id, number=1, spec=checked.model_dump(mode="json"))
+            session.add(first)
+            await session.flush()
+            flow = await session.get(Flow, flow_id)
+            assert flow is not None
+            await set_live(session, flow, first)
             await session.commit()
             created.append(flow_id)
             logger.info("已匯入範本：%s", template.name)

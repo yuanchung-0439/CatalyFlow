@@ -2,12 +2,13 @@ import io
 import json
 import uuid
 import zipfile
+from dataclasses import asdict
 from datetime import datetime
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -23,6 +24,7 @@ from catalyflow.db.queries import (
 from catalyflow.db.session import get_session
 from catalyflow.flowspec.model import BlockType, FlowSpec, ValidationIssue
 from catalyflow.flowspec.validate import block_label, validate_flow
+from catalyflow.promotion import PromotionCheck, latest_promotions, promotion_check, set_live
 
 router = APIRouter(prefix="/flows", tags=["flows"])
 Session = Annotated[AsyncSession, Depends(get_session)]
@@ -67,6 +69,7 @@ class FlowSummary(BaseModel):
     version: int
     created_at: datetime
     updated_at: datetime
+    live_version: int | None = None
 
 
 class LastRun(BaseModel):
@@ -83,10 +86,22 @@ class FlowDetail(FlowSummary):
     spec: dict[str, Any]
 
 
+class PromotionInfo(BaseModel):
+    created_at: datetime
+    forced: bool
+    reason: str | None
+
+
 class VersionInfo(BaseModel):
     id: uuid.UUID
     number: int
     created_at: datetime
+    live: bool = False
+    promotion: PromotionInfo | None = None
+
+
+class PromoteIn(BaseModel):
+    force_reason: str | None = Field(default=None, max_length=2000)
 
 
 class IssuesError(Exception):
@@ -141,7 +156,10 @@ async def create_flow(body: FlowCreate, session: Session) -> dict[str, Any]:
     flow = Flow(name=body.name.strip() or "未命名流程")
     session.add(flow)
     await session.flush()
-    session.add(FlowVersion(flow_id=flow.id, number=1, spec=spec.model_dump(mode="json")))
+    first = FlowVersion(flow_id=flow.id, number=1, spec=spec.model_dump(mode="json"))
+    session.add(first)
+    await session.flush()
+    await set_live(session, flow, first)
     await session.commit()
     return {"id": str(flow.id), "name": flow.name, "version": 1}
 
@@ -173,6 +191,15 @@ async def list_flows(session: Session) -> list[FlowListItem]:
         flow_id: LastRun(status=status, created_at=created_at)
         for flow_id, status, created_at in last_runs.all()
     }
+    live_numbers = dict(
+        (
+            await session.execute(
+                select(Flow.id, FlowVersion.number).join(
+                    FlowVersion, FlowVersion.id == Flow.live_version_id
+                )
+            )
+        ).all()
+    )
     return [
         FlowListItem(
             id=flow.id,
@@ -182,6 +209,7 @@ async def list_flows(session: Session) -> list[FlowListItem]:
             updated_at=flow.updated_at,
             block_types=[b["type"] for b in spec["blocks"]],
             last_run=last.get(flow.id),
+            live_version=live_numbers.get(flow.id),
         )
         for flow, number, spec in rows.all()
     ]
@@ -215,6 +243,7 @@ async def get_flow(flow_id: uuid.UUID, session: Session, version: int | None = N
         created_at=flow.created_at,
         updated_at=flow.updated_at,
         spec=found.spec,
+        live_version=await live_number(session, flow),
     )
 
 
@@ -253,13 +282,70 @@ async def rename_flow(
 
 @router.get("/{flow_id}/versions")
 async def list_versions(flow_id: uuid.UUID, session: Session) -> list[VersionInfo]:
-    await require_flow(session, flow_id)
+    flow = await require_flow(session, flow_id)
     rows = await session.scalars(
         select(FlowVersion)
         .where(FlowVersion.flow_id == flow_id)
         .order_by(FlowVersion.number.desc())
     )
-    return [VersionInfo(id=v.id, number=v.number, created_at=v.created_at) for v in rows]
+    promotions = await latest_promotions(session, flow_id)
+    infos = []
+    for v in rows:
+        promotion = promotions.get(v.id)
+        infos.append(
+            VersionInfo(
+                id=v.id,
+                number=v.number,
+                created_at=v.created_at,
+                live=v.id == flow.live_version_id,
+                promotion=PromotionInfo(
+                    created_at=promotion.created_at,
+                    forced=promotion.forced,
+                    reason=promotion.reason,
+                )
+                if promotion
+                else None,
+            )
+        )
+    return infos
+
+
+async def live_number(session: AsyncSession, flow: Flow) -> int | None:
+    if flow.live_version_id is None:
+        return None
+    return await session.scalar(
+        select(FlowVersion.number).where(FlowVersion.id == flow.live_version_id)
+    )
+
+
+@router.get("/{flow_id}/versions/{number}/promotion-check")
+async def get_promotion_check(flow_id: uuid.UUID, number: int, session: Session) -> PromotionCheck:
+    flow = await require_flow(session, flow_id)
+    candidate = await require_version(session, flow_id, number)
+    return await promotion_check(session, flow, candidate)
+
+
+@router.post("/{flow_id}/versions/{number}/promote")
+async def promote_version(
+    flow_id: uuid.UUID, number: int, body: PromoteIn, session: Session
+) -> dict[str, Any]:
+    flow = await require_flow(session, flow_id, for_update=True)
+    candidate = await require_version(session, flow_id, number)
+    if flow.live_version_id == candidate.id:
+        raise HTTPException(400, f"第 {number} 版已經是上線版。")
+    check = await promotion_check(session, flow, candidate)
+    reason = (body.force_reason or "").strip()
+    if not check.allowed and not reason:
+        raise HTTPException(409, asdict(check) | {"comparison_id": _str(check.comparison_id),
+                                                   "test_set_id": _str(check.test_set_id)})
+    await set_live(session, flow, candidate, check=check, reason=reason or None)
+    await session.commit()
+    return {"live_version": number, "forced": not check.allowed, "check": check}
+
+
+def _str(value: uuid.UUID | None) -> str | None:
+    return None if value is None else str(value)
+
 
 
 @router.post("/{flow_id}/validate")
