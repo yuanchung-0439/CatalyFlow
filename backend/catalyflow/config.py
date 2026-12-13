@@ -14,6 +14,8 @@ class Settings(BaseSettings):
     templates_dir: Path = Path(__file__).resolve().parents[2] / "templates"
     worker_concurrency: int = 2
     max_upload_mb: int = 50
+    raw_input_ttl_hours: int = 168  # 排隊中的文字輸入原文在 Redis 保留的時間
+    approval_ttl_hours: int = 72  # 等待人工審核的原文在 Redis 保留的時間
 
     @property
     def sync_database_url(self) -> str:

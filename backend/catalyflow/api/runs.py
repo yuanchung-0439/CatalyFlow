@@ -21,7 +21,7 @@ from catalyflow.db.session import get_session, session_factory
 from catalyflow.flowspec.blocks import START_TYPES
 from catalyflow.flowspec.model import FlowSpec
 from catalyflow.queue import JobQueue, get_queue
-from catalyflow.runner import persist
+from catalyflow.runner import persist, rawstore
 from catalyflow.runner.pipeline import channel, redis_client
 
 router = APIRouter(tags=["runs"])
@@ -175,6 +175,11 @@ async def create_runs(
         run = persist.create_run(
             session, flow_version_id=found.id, input_kind="text", input_ref=text
         )
+        try:
+            await rawstore.put_input(run.id, text)
+        except Exception as exc:
+            logger.exception("無法暫存執行 %s 的輸入", run.id)
+            raise HTTPException(503, "無法暫存輸入內容，請確認 Redis 正在執行後重新執行。") from exc
         runs = [run]
         batch_id = None
 

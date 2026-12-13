@@ -19,7 +19,7 @@ from catalyflow.db.session import session_factory
 from catalyflow.flowspec.blocks import START_TYPES
 from catalyflow.flowspec.model import BlockType, FlowSpec
 from catalyflow.ollama import list_models, with_default_tag
-from catalyflow.runner import boundaries, persist
+from catalyflow.runner import boundaries, persist, rawstore
 from catalyflow.runner.events import StepEvent, StepStatus
 from catalyflow.runner.segment_runner import SegmentResult, humanize_error, run_segment
 
@@ -117,6 +117,11 @@ async def _drive(
                 messages += await persist.mark_skipped(session, run_id, skip)
             end = await persist.mark_run(session, run_id, status, error)
             await session.commit()
+        if status in persist.TERMINAL_RUNS:
+            try:
+                await rawstore.purge(run_id)
+            except Exception as exc:
+                logger.warning("無法刪除執行 %s 暫存的原文（%s）", run_id, type(exc).__name__)
         if end is not None:
             messages.append(end)
         for message in messages:
@@ -156,6 +161,11 @@ async def _drive(
         work: list[tuple[int, str]]
         if resume is None:
             if input_kind == "text":
+                raw = await rawstore.get_input(run_id)
+                if raw is None:
+                    message = "原始輸入已超過保存期限並依規定刪除，請重新送出。"
+                    await stop(start, StepStatus.FAILED, message, [])
+                input_value = raw or ""
                 outcome = await boundaries.check_run_input(run_id, input_value)
                 if outcome.action == "block":
                     await stop(start, StepStatus.BLOCKED, outcome.reason or "", all_blocks)

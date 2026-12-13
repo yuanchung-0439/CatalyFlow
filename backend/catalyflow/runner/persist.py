@@ -1,4 +1,4 @@
-"""執行內容寫入資料庫的唯一入口（第二階段在此加上個資遮罩）。"""
+"""執行內容寫入資料庫的唯一入口：寫入前一律遮罩個資（設計文件 9.4）。"""
 
 import uuid
 
@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from catalyflow.db.models import Run, RunOutput, RunStep, utcnow
 from catalyflow.runner.events import FINISHED_STEPS, StepEvent, StepStatus
+from catalyflow.safety.pii import mask_optional, mask_pii
 
 PREVIEW_LIMIT = 2000
 TERMINAL_RUNS = {"done", "failed", "rejected", "blocked"}
@@ -26,7 +27,7 @@ def create_run(
         flow_version_id=flow_version_id,
         batch_id=batch_id,
         input_kind=input_kind,
-        input_ref=input_ref,
+        input_ref=mask_pii(input_ref) if input_kind == "text" else input_ref,
     )
     session.add(run)
     return run
@@ -49,9 +50,9 @@ async def record_step(
         session.add(step)
     step.status = event.status.value
     if event.output is not None:
-        step.output_preview = preview(event.output)
+        step.output_preview = preview(mask_pii(event.output))
     if event.error is not None:
-        step.error = event.error
+        step.error = mask_pii(event.error)
     if event.elapsed_ms is not None:
         step.elapsed_ms = event.elapsed_ms
     await session.flush()
@@ -68,7 +69,9 @@ async def record_run_result(
     session: AsyncSession, run_id: uuid.UUID, outputs: dict[str, str]
 ) -> None:
     for block_id, content in outputs.items():
-        await session.merge(RunOutput(run_id=run_id, block_id=block_id, content=content))
+        await session.merge(
+            RunOutput(run_id=run_id, block_id=block_id, content=mask_pii(content))
+        )
     await session.flush()
 
 
@@ -76,7 +79,7 @@ async def fail_queued_runs(session: AsyncSession, run_ids: list[uuid.UUID], erro
     await session.execute(
         update(Run)
         .where(Run.id.in_(run_ids), Run.status == "queued")
-        .values(status="failed", error=error, finished_at=utcnow())
+        .values(status="failed", error=mask_pii(error), finished_at=utcnow())
     )
 
 
@@ -92,7 +95,7 @@ async def mark_run(
     terminal = status in TERMINAL_RUNS
     if terminal:
         run.finished_at = utcnow()
-        run.error = error
+        run.error = mask_optional(error)
     await session.flush()
     if terminal or status == "awaiting_approval":  # 等待審核時也結束即時串流，核准後重新訂閱
         return {"type": "run_end", "status": run.status, "error": run.error}
