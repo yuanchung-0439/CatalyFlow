@@ -6,7 +6,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
 from catalyflow import __version__
-from catalyflow.api import flows, kb, runs, system, templates
+from catalyflow.api import audit, flows, kb, runs, system, templates
 from catalyflow.api.flows import IssuesError, issues_response
 from catalyflow.templates import import_templates
 
@@ -29,6 +29,7 @@ def create_app() -> FastAPI:
     app.include_router(runs.router, prefix="/api")
     app.include_router(kb.router, prefix="/api")
     app.include_router(templates.router, prefix="/api")
+    app.include_router(audit.router, prefix="/api")
 
     @app.exception_handler(IssuesError)
     async def handle_issues(_: Request, exc: IssuesError) -> JSONResponse:

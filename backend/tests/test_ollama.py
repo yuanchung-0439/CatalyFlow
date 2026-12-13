@@ -153,7 +153,8 @@ async def test_run_fails_fast_when_ollama_unreachable(client, queue, monkeypatch
     detail = (await client.get(f"/api/runs/{run_id}")).json()
     assert detail["status"] == "failed"
     assert "無法連線到 Ollama（http://127.0.0.1:9）" in detail["error"]
-    assert [(s["block_id"], s["status"]) for s in detail["steps"]] == [("ag", "failed")]
+    # 文字輸入要先經過提示注入檢查，所以第一個需要模型的是開始積木
+    assert [(s["block_id"], s["status"]) for s in detail["steps"]] == [("in", "failed")]
 
 
 async def test_run_fails_fast_when_model_missing(client, queue, monkeypatch):
@@ -170,11 +171,15 @@ async def test_run_fails_fast_when_model_missing(client, queue, monkeypatch):
     assert detail["steps"][0]["block_id"] == "ag"
 
 
-async def test_flow_without_models_skips_ollama_check(client, queue, monkeypatch):
+async def test_flow_without_agents_still_needs_ollama_for_the_safety_check(
+    client, queue, monkeypatch
+):
     run_id = await create_run(client, echo_spec())
     monkeypatch.setattr(get_settings(), "ollama_url", "http://127.0.0.1:9")
     await execute_run(run_id)
-    assert (await client.get(f"/api/runs/{run_id}")).json()["status"] == "done"
+    detail = (await client.get(f"/api/runs/{run_id}")).json()
+    assert detail["status"] == "failed"
+    assert "無法連線到 Ollama（http://127.0.0.1:9）" in detail["error"]
 
 
 def test_models_needed_covers_agent_knowledge_and_judge():
@@ -190,4 +195,5 @@ def test_models_needed_covers_agent_knowledge_and_judge():
         "links": [link("in", "kb"), link("kb", "c"), link("c", "ag", "true"), link("ag", "out")],
     })
     assert pipeline.models_needed(spec) == [
-        ("kb", "bge-m3"), ("c", "qwen3:4b-instruct"), ("ag", "breeze2:8b")]
+        ("in", "qwen3:4b-instruct"), ("kb", "bge-m3"), ("c", "qwen3:4b-instruct"),
+        ("ag", "breeze2:8b")]
