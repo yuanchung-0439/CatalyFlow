@@ -125,6 +125,18 @@ async def create_runs(
     """version：要執行的版本（編輯器畫面上的版本）；不指定時用最新版。"""
     await require_flow(session, flow_id)
     found = await require_version(session, flow_id, version)
+    return await start_runs(session, queue, found, request)
+
+
+async def start_runs(
+    session: AsyncSession,
+    queue: JobQueue,
+    found: FlowVersion,
+    request: Request,
+    *,
+    trigger: str = "manual",
+) -> dict[str, Any]:
+    """以 JSON {text} 或 multipart files 建立執行並排入佇列（手動執行與 Webhook 共用）。"""
     kind = start_kind(FlowSpec.model_validate(found.spec))
     content_type = request.headers.get("content-type", "")
 
@@ -157,6 +169,7 @@ async def create_runs(
                 batch_id=batch.id if batch else None,
                 input_kind="file",
                 input_ref=str(target),
+                trigger=trigger,
             )
             runs.append(run)
         batch_id = str(batch.id) if batch else None
@@ -173,7 +186,7 @@ async def create_runs(
         if not isinstance(text, str) or not text.strip():
             raise HTTPException(400, "請輸入要處理的文字內容。")
         run = persist.create_run(
-            session, flow_version_id=found.id, input_kind="text", input_ref=text
+            session, flow_version_id=found.id, input_kind="text", input_ref=text, trigger=trigger
         )
         try:
             await rawstore.put_input(run.id, text)

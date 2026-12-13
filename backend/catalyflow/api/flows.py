@@ -1,5 +1,7 @@
+import hashlib
 import io
 import json
+import secrets
 import uuid
 import zipfile
 from dataclasses import asdict
@@ -28,6 +30,10 @@ from catalyflow.promotion import PromotionCheck, latest_promotions, promotion_ch
 
 router = APIRouter(prefix="/flows", tags=["flows"])
 Session = Annotated[AsyncSession, Depends(get_session)]
+
+
+def token_hash(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
 
 SEGMENT_README = """這個流程被切成 {count} 個 Langflow 流程檔，請從 segment-1.json 開始執行。
 CatalyFlow 會在「文件解析」之後，以及「人工審核」「安全檢查」前後切段：段與段之間由 CatalyFlow
@@ -346,6 +352,23 @@ async def promote_version(
 def _str(value: uuid.UUID | None) -> str | None:
     return None if value is None else str(value)
 
+
+@router.post("/{flow_id}/webhook")
+async def create_webhook(flow_id: uuid.UUID, session: Session) -> dict[str, str]:
+    """產生或更換 Webhook token；token 只在這次回應中出現，資料庫只存雜湊值。"""
+    flow = await require_flow(session, flow_id, for_update=True)
+    token = secrets.token_urlsafe(32)
+    flow.webhook_token = token_hash(token)
+    await session.commit()
+    return {"token": token, "url": f"/api/hooks/{token}"}
+
+
+@router.delete("/{flow_id}/webhook", status_code=204)
+async def delete_webhook(flow_id: uuid.UUID, session: Session) -> Response:
+    flow = await require_flow(session, flow_id, for_update=True)
+    flow.webhook_token = None
+    await session.commit()
+    return Response(status_code=204)
 
 
 @router.post("/{flow_id}/validate")
