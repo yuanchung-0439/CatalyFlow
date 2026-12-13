@@ -196,6 +196,11 @@ async def _settle(
     """寫入執行狀態；結束時把沒走到的積木標為未經過、取消其他審核、刪除 Redis 原文。"""
     messages: list[dict[str, Any]] = []
     async with session_factory()() as session:
+        run = await session.get(Run, run_id, with_for_update=True)
+        if run is None or run.status in persist.TERMINAL_RUNS:
+            # 同一筆執行的另一個分支已經結束它（例如審核退回），不再覆蓋狀態或重複結算
+            logger.info("執行 %s 已是 %s，不再寫入 %s", run_id, run and run.status, status)
+            return
         if step is not None:
             messages.append(await persist.record_step(session, run_id, step))
         if skip:

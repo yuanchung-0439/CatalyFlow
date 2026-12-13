@@ -11,6 +11,7 @@ from catalyflow.db.models import FlowVersion, Run
 from catalyflow.db.session import session_factory
 from catalyflow.flowspec.model import Block, BlockType
 from catalyflow.runner import confidence, persist, rawstore
+from catalyflow.runner.persist import TERMINAL_RUNS
 from catalyflow.safety import guard
 from catalyflow.safety.guard import GUARD_MODEL, GuardUnavailable
 from catalyflow.safety.pii import mask_pii, mask_with_originals
@@ -63,7 +64,12 @@ async def _approval(
     run_id: uuid.UUID, block: Block, text: str, upstream: Upstream | None
 ) -> BoundaryOutcome:
     async with session_factory()() as session:
-        trigger = await session.scalar(select(Run.trigger).where(Run.id == run_id))
+        row = (await session.execute(
+            select(Run.trigger, Run.status).where(Run.id == run_id)
+        )).one()
+    trigger, status = row
+    if status in TERMINAL_RUNS:  # 另一個分支已經結束這筆執行，不再送審
+        return BoundaryOutcome("pause")
     if trigger == "test":  # 版本比較的測試執行沒有人審核，停下來比較就永遠不會結束
         return BoundaryOutcome("continue", note="測試執行，不送審")
     score = None

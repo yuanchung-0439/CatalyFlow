@@ -333,3 +333,37 @@ async def test_unedited_approval_skips_the_extra_injection_check(
     await resume_approved(run_id, "ap", runner=runner, publish=Published())
     run, _, _ = await state(db, run_id)
     assert run.status == "done" and checked == []
+
+
+async def test_rejection_during_another_resume_is_not_overwritten(client, queue, db, scores):
+    run_id = await create_file_run(client, two_gate_spec())
+    await execute_run(run_id, runner=FakeRunner(), publish=Published())
+    _, _, approvals = await state(db, run_id)
+    first, second = approvals
+    await client.post(f"/api/approvals/{first.id}/approve", json={})
+
+    class RejectMeanwhile(FakeRunner):
+        async def __call__(self, seg, input_value, on_event, execute=None):
+            if "o1" in seg.block_ids:
+                response = await client.post(f"/api/approvals/{second.id}/reject", json={})
+                assert response.status_code == 200
+            return await super().__call__(seg, input_value, on_event, execute)
+
+    await resume_approved(run_id, "ap1", runner=RejectMeanwhile(), publish=Published())
+    run, _, _ = await state(db, run_id)
+    assert run.status == "rejected"
+
+
+async def test_finished_run_creates_no_new_approval(client, queue, db, scores):
+    from catalyflow.flowspec.model import FlowSpec
+    from catalyflow.runner.boundaries import handle_boundary
+
+    run_id, _ = await paused_run(client, approval_spec(mode="always"))
+    _, _, [approval] = await state(db, run_id)
+    await client.post(f"/api/approvals/{approval.id}/reject", json={})
+    gate = next(b for b in FlowSpec.model_validate(approval_spec()).blocks if b.id == "ap")
+    outcome = await handle_boundary(run_id, gate, ANSWER)
+    assert outcome.action == "pause"
+    _, _, approvals = await state(db, run_id)
+    assert [a.status for a in approvals] == ["rejected"]
+    assert not await rawstore.has_pending(run_id, "ap")
