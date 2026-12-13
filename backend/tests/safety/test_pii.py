@@ -18,6 +18,9 @@ from catalyflow.safety.pii import PII_LABELS, PII_TOKEN, mask_pii, mask_with_ori
         ("寄到 test@example.com 謝謝", "寄到 [Email_1] 謝謝"),
         ("卡號 4111 1111 1111 1111", "卡號 [信用卡號_1]"),
         ("卡號 4111-1111-1111-1111", "卡號 [信用卡號_1]"),
+        ("卡號 41111111 11111111", "卡號 [信用卡號_1]"),
+        ("卡號 4111 111111 111111", "卡號 [信用卡號_1]"),
+        ("卡號 4111-1111 1111-1111", "卡號 [信用卡號_1]"),
     ],
 )
 def test_masks_each_kind(text, expected):
