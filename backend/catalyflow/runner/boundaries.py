@@ -81,6 +81,11 @@ async def _approval(
     return BoundaryOutcome("pause")
 
 
+async def check_edited(run_id: uuid.UUID, block_id: str, text: str) -> BoundaryOutcome | None:
+    """審核者修改後核准的內容：還原原文後再做一次提示注入檢查。"""
+    return await _check(run_id, block_id, "修改後的審核內容", text)
+
+
 async def _check(
     run_id: uuid.UUID, block_id: str, where: str, text: str
 ) -> BoundaryOutcome | None:

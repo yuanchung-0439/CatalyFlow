@@ -8,12 +8,13 @@ from typing import Any
 
 import httpx
 from redis.asyncio import Redis
+from sqlalchemy import select
 
 from catalyflow.compiler.compile import CompiledSegment, CompileError, compile_flow
 from catalyflow.compiler.expand import EMBEDDING_MODEL, JUDGE_MODEL
 from catalyflow.compiler.segment import GATES
 from catalyflow.config import get_settings
-from catalyflow.db.models import FlowVersion, Run
+from catalyflow.db.models import Approval, FlowVersion, Run
 from catalyflow.db.queries import compile_context
 from catalyflow.db.session import session_factory
 from catalyflow.flowspec.blocks import START_TYPES
@@ -126,6 +127,27 @@ async def resume_approved(
             run_id, gate_id, StepStatus.FAILED, "failed", expired_message(), publish=publish
         )
         return
+    async with session_factory()() as session:
+        edited = await session.scalar(
+            select(Approval.edited).where(
+                Approval.run_id == run_id,
+                Approval.block_id == gate_id,
+                Approval.status == "approved",
+            )
+        )
+    if edited:  # 審核者修改的內容沒有經過入口檢查，交給下一段前要再檢查一次
+        outcome = await boundaries.check_edited(run_id, gate_id, taken[0])
+        if outcome is not None:
+            blocked = outcome.action == "block"
+            await abort_run(
+                run_id,
+                gate_id,
+                StepStatus.BLOCKED if blocked else StepStatus.FAILED,
+                "blocked" if blocked else "failed",
+                outcome.reason or "",
+                publish=publish,
+            )
+            return
     await resume_run(run_id, gate_id, taken[0], runner=runner, publish=publish)
 
 
