@@ -98,6 +98,14 @@ def test_up_skips_models_already_downloaded(workdir, ollama):
     assert FakeOllama.pulled == []
 
 
+def test_up_pulls_the_safety_model_when_only_it_is_missing(workdir, ollama):
+    """提示注入檢查與信心評分用 qwen3:4b-instruct，缺少時一樣要自動下載。"""
+    FakeOllama.models = ["breeze2:8b", "bge-m3:latest"]
+    result = run_script(workdir, ollama, "up")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert FakeOllama.pulled == ["qwen3:4b-instruct"]
+
+
 def test_status_reports_missing_models_with_empty_list(workdir, ollama):
     result = run_script(workdir, ollama, "status")
     assert result.returncode == 0, result.stdout + result.stderr
