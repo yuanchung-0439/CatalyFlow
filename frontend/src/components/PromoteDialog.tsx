@@ -20,6 +20,13 @@ const TITLES: Record<PromotionCheck["code"], string> = {
   regression: "上線檢查未通過",
 };
 
+function asCheck(detail: unknown): PromotionCheck | null {
+  const d = detail as Partial<PromotionCheck> | null;
+  return d && typeof d === "object" && typeof d.allowed === "boolean" && typeof d.code === "string" && d.code in TITLES
+    ? (d as PromotionCheck)
+    : null;
+}
+
 /** 設為上線版：先顯示檢查結果；只有已知退步可以附理由強制上線（設計文件 9.3）。 */
 export function PromoteDialog({ flowId, version, liveVersion, onClose, onPromoted }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -58,7 +65,13 @@ export function PromoteDialog({ flowId, version, liveVersion, onClose, onPromote
       await api.promote(flowId, version, forcing ? reason.trim() : undefined);
       onPromoted(version);
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : "無法設為上線版，請再試一次。");
+      const latest = e instanceof ApiError && e.status === 409 ? asCheck(e.detail) : null;
+      if (latest) {
+        setCheck(latest); // 上線版或比較在這段時間變了：改依最新檢查決定能不能上線
+        setError("上線檢查結果已經變更，請依最新結果處理。");
+      } else {
+        setError(e instanceof ApiError ? e.message : "無法設為上線版，請再試一次。");
+      }
       setBusy(false);
     }
   }
@@ -76,7 +89,7 @@ export function PromoteDialog({ flowId, version, liveVersion, onClose, onPromote
             <b>{TITLES[check.code]}</b>
             <p>{check.message}</p>
             {check.comparison_id && <Link to={`/comparisons/${check.comparison_id}`}>查看比較結果</Link>}
-            {!check.comparison_id && check.code === "needs_comparison" && <Link to="/tests">到測試比較</Link>}
+            {!check.comparison_id && check.code === "needs_comparison" && <Link to={`/tests?flow=${flowId}`}>到測試比較</Link>}
           </div>
         ) : (
           !error && <p className="muted" style={{ margin: 0 }}>正在檢查…</p>

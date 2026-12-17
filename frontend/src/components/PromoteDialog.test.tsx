@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { api } from "../api/client";
+import { ApiError, api } from "../api/client";
 import type { PromotionCheck } from "../api/types";
 import { PromoteDialog } from "./PromoteDialog";
 
@@ -53,5 +53,31 @@ describe("PromoteDialog", () => {
     await waitFor(() => expect(button).toBeEnabled());
     fireEvent.click(button);
     await waitFor(() => expect(promote).toHaveBeenCalledWith("f1", 2, undefined));
+  });
+  it("送出時檢查已經變了（409），改顯示最新的檢查結果，不留舊的強制上線", async () => {
+    const { promote, onPromoted } = open({
+      allowed: false, code: "regression", message: "v2 有 1 筆案例由通過變成不通過。",
+      comparison_id: "c1", test_set_id: "t1",
+    });
+    const latest: PromotionCheck = {
+      allowed: false, code: "needs_comparison", message: "請先在測試集「回歸測試」上比較上線版 v3 與 v2。",
+      comparison_id: null, test_set_id: "t1",
+    };
+    promote.mockRejectedValue(new ApiError(409, latest.message, undefined, latest));
+    fireEvent.change(await screen.findByLabelText("上線理由"), { target: { value: "急件" } });
+    fireEvent.click(screen.getByRole("button", { name: "強制上線" }));
+    expect(await screen.findByText("還需要先比較")).toBeInTheDocument();
+    expect(screen.queryByText("v2 有 1 筆案例由通過變成不通過。")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("上線理由")).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "查看比較結果" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "確認設為上線版" })).toBeDisabled();
+    expect(onPromoted).not.toHaveBeenCalled();
+  });
+
+  it("還需要比較時，連到這個流程的測試比較頁", async () => {
+    open({
+      allowed: false, code: "needs_comparison", message: "請先比較。", comparison_id: null, test_set_id: "t1",
+    });
+    expect(await screen.findByRole("link", { name: "到測試比較" })).toHaveAttribute("href", "/tests?flow=f1");
   });
 });

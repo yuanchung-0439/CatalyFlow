@@ -34,6 +34,8 @@ export class ApiError extends Error {
     public status: number,
     message: string,
     public issues?: ValidationIssue[],
+    /** 409 等回應附帶的結構化內容（例如最新的上線檢查） */
+    public detail?: unknown,
   ) {
     super(message);
     this.name = "ApiError";
@@ -58,7 +60,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       (typeof body?.detail === "string" ? body.detail : null) ||
       (typeof body?.detail?.message === "string" ? body.detail.message : null) ||
       `服務回應錯誤（HTTP ${response.status}）。`;
-    throw new ApiError(response.status, message, issues);
+    throw new ApiError(response.status, message, issues, body?.detail);
   }
   return body as T;
 }
