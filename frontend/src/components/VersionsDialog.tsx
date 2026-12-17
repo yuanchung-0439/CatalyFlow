@@ -50,7 +50,7 @@ export function VersionsDialog({ flowId, onClose }: Props) {
             <li key={v.id} className={v.live ? "live" : undefined}>
               <b>v{v.number}</b>
               <span className="muted">
-                {state(v)}・{relativeTime(v.created_at)}建立
+                {state(v)}。{relativeTime(v.created_at)}建立
                 {v.promotion && `，${relativeTime(v.promotion.created_at)}設為上線版`}
               </span>
               {v.promotion?.reason && (
