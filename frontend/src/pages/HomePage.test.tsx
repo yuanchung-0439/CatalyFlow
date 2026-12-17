@@ -70,6 +70,25 @@ describe("最近一次 Agent 協作", () => {
     expect(within(card).getByRole("link", { name: "查看這次執行" })).toHaveAttribute("href", "/runs/r9");
   });
 
+  it("時間軸只列主管交辦的對象，不把下屬自己查的資料算成主管的", async () => {
+    vi.spyOn(api, "dashboard").mockResolvedValue({
+      ...base,
+      latest_collaboration: {
+        run_id: "r9",
+        flow_name: "研究助理",
+        started_at: "2026-12-18T02:00:00Z",
+        calls: [
+          { caller: "lead", callee: "res", caller_label: "研究主管", callee_label: "查資料 Agent", count: 1, elapsed_ms: 9000 },
+          { caller: "res", callee: "docs", caller_label: "查資料 Agent", callee_label: "使用說明", count: 1, elapsed_ms: 1000 },
+          { caller: "lead", callee: "wri", caller_label: "研究主管", callee_label: "寫稿 Agent", count: 1, elapsed_ms: 4000 },
+        ],
+      },
+    });
+    render(<MemoryRouter><HomePage /></MemoryRouter>);
+    const card = (await screen.findByRole("heading", { name: "最近一次 Agent 協作" })).closest(".collab") as HTMLElement;
+    expect(within(card).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["研究主管", "查資料 Agent ×1", "寫稿 Agent ×1"]);
+  });
+
   it("沒有協作紀錄時引導打開研究助理", async () => {
     vi.spyOn(api, "dashboard").mockResolvedValue(base);
     vi.spyOn(api, "listFlows").mockResolvedValue([

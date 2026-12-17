@@ -17,7 +17,10 @@ export function CollaborationCard({ collaboration }: { collaboration: Collaborat
 }
 
 function Timeline({ collaboration }: { collaboration: Collaboration }) {
+  // 第一個發出呼叫的是主管；下屬自己用的工具不算主管交辦的
+  const leadId = collaboration.calls[0]?.caller;
   const lead = collaboration.calls[0]?.caller_label ?? "";
+  const delegated = collaboration.calls.filter((c) => c.caller === leadId);
   return (
     <>
       <p className="muted">
@@ -25,7 +28,7 @@ function Timeline({ collaboration }: { collaboration: Collaboration }) {
       </p>
       <ol className="collab-line">
         <li className="lead">{lead}</li>
-        {collaboration.calls.map((c) => (
+        {delegated.map((c) => (
           <li key={`${c.caller}>${c.callee}`} title={`${c.caller_label} 交給 ${c.callee_label}，共 ${duration(c.elapsed_ms)}`}>
             {c.callee_label} ×{c.count}
           </li>
