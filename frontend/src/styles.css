@@ -519,3 +519,4 @@ mark, .pii-token { background: #FBE6AB; color: var(--ink); border-radius: 3px; p
   .toolbar .title { width: 100%; flex-wrap: wrap; }
   .runbar { flex-wrap: wrap; gap: 8px; }
 }
+.case-time { display: block; margin-top: 4px; font-size: 12px; }

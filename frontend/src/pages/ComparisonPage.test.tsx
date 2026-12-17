@@ -110,6 +110,17 @@ describe("版本比較結果", () => {
     expect(first.querySelector(".diff .added")).toHaveTextContent("丙");
   });
 
+  it("每筆兩版各自顯示耗時，沒有耗時的顯示破折號", async () => {
+    setup("/comparisons/comparison-1", { ...comparison, items: [{ case: example, a: passed, b: { ...passed, elapsed_ms: 30000 }, regression: false },
+      { case: { ...example, id: "case-3", input_file: "未完成.pdf" }, a: passed, b: { ...passed, elapsed_ms: null }, regression: false }] });
+    const table = within(await screen.findByRole("table"));
+    const [, slow, missing] = table.getAllByRole("row");
+    const [, , aCell, bCell] = within(slow).getAllByRole("cell");
+    expect(aCell).toHaveTextContent("耗時 2 秒");
+    expect(bCell).toHaveTextContent("耗時 30 秒");
+    expect(within(missing).getAllByRole("cell")[3]).toHaveTextContent("耗時 —");
+  });
+
   it("進行中顯示進度，每三秒查詢，完成後停止", async () => {
     vi.useFakeTimers();
     const { state, fetch } = setup(undefined, { ...comparison, status: "running", summary: null, progress: { scored: 1, total: 4 } });

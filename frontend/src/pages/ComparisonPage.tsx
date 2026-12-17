@@ -39,6 +39,7 @@ function SideResult({ side }: { side: ComparisonSide }) {
     <td>
       <div className="case-output">{side.output ?? "—"}</div>
       <SideStatus side={side} />
+      <span className="muted case-time">耗時 {side.elapsed_ms === null ? "—" : `${seconds.format(side.elapsed_ms / 1000)} 秒`}</span>
       {side.assessment === "execution_failed" && <div><Link to={`/runs/${side.run_id}`}>查看執行</Link></div>}
     </td>
   );
