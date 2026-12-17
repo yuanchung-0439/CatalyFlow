@@ -505,7 +505,10 @@ mark, .pii-token { background: #FBE6AB; color: var(--ink); border-radius: 3px; p
 }
 
 /* 編輯器在窄螢幕：設定面板排到畫布下方，積木改成可換行的按鈕列（依成品稿） */
+.toolbar .link-btn { white-space: nowrap; }
 @media (max-width: 1100px) {
+  .toolbar { flex-wrap: wrap; }
+  .toolbar .title { flex: 1 1 100%; flex-wrap: wrap; }
   .editor { height: auto; }
   .canvas-wrap { height: 440px; min-height: 0; }
   .inspector { grid-column: 1 / -1; border-left: none; border-top: 1px solid var(--hair); }
@@ -515,8 +518,7 @@ mark, .pii-token { background: #FBE6AB; color: var(--ink); border-radius: 3px; p
   .palette h3 { width: 100%; margin: 4px; }
   .palette button.tile { width: auto; }
   .canvas-wrap { height: 330px; }
-  .toolbar { flex-wrap: wrap; gap: 8px; padding: 10px 12px; }
-  .toolbar .title { width: 100%; flex-wrap: wrap; }
+  .toolbar { gap: 8px; padding: 10px 12px; }
   .runbar { flex-wrap: wrap; gap: 8px; }
 }
 .case-time { display: block; margin-top: 4px; font-size: 12px; }
