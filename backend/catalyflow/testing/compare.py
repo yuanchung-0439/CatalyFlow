@@ -10,7 +10,6 @@ from typing import Literal
 from sqlalchemy import ColumnElement, and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from catalyflow.compiler.compile import CompiledSegment
 from catalyflow.db.models import (
     Comparison,
     ComparisonItem,
@@ -22,15 +21,16 @@ from catalyflow.db.models import (
 )
 from catalyflow.db.session import session_factory
 from catalyflow.engine.constants import JUDGE_MODEL
+from catalyflow.engine.plan import PlannedSegment
+from catalyflow.engine.run import OnEvent, SegmentResult
 from catalyflow.queue import JobQueue, get_queue
 from catalyflow.runner import persist, rawstore
-from catalyflow.runner.segment_runner import OnEvent, SegmentResult
 from catalyflow.safety.pii import PII_TOKEN
 from catalyflow.testing import scoring, testsets
 
 logger = logging.getLogger(__name__)
 QUEUE_ERROR = "無法將測試排入執行佇列，請確認 Redis 正在執行後重新比較。"
-SegmentRunner = Callable[[CompiledSegment, str, OnEvent], Awaitable[SegmentResult]]
+SegmentRunner = Callable[[PlannedSegment, str, OnEvent], Awaitable[SegmentResult]]
 Assessment = Literal["pending", "scored", "unscorable", "execution_failed"]
 
 
@@ -153,7 +153,7 @@ async def comparison_runner(run_id: uuid.UUID, runner: SegmentRunner) -> Segment
         return runner
 
     async def run_and_capture(
-        segment: CompiledSegment, text: str, on_event: OnEvent,
+        segment: PlannedSegment, text: str, on_event: OnEvent,
     ) -> SegmentResult:
         result = await runner(segment, text, on_event)
         output = result.outputs.get(output_id)

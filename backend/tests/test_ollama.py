@@ -147,7 +147,7 @@ async def test_run_fails_fast_when_ollama_unreachable(client, queue, monkeypatch
     monkeypatch.setattr(get_settings(), "ollama_url", "http://127.0.0.1:9")
 
     async def must_not_run(*args, **kwargs):
-        raise AssertionError("不應送進 lfx")
+        raise AssertionError("不應送進引擎")
 
     await execute_run(run_id, runner=must_not_run)
     detail = (await client.get(f"/api/runs/{run_id}")).json()

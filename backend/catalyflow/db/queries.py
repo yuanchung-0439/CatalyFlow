@@ -3,8 +3,6 @@ import uuid
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from catalyflow.compiler.expand import CompileContext
-from catalyflow.config import get_settings
 from catalyflow.db.models import Flow, FlowVersion, KnowledgeBase
 from catalyflow.flowspec.model import FlowSpec
 from catalyflow.flowspec.schedule import ORIGINAL_TEXT, protect_schedule_text, schedule_block
@@ -26,15 +24,6 @@ def new_flow_version(flow_id: uuid.UUID, number: int, spec: FlowSpec) -> FlowVer
 async def knowledge_base_collections(session: AsyncSession) -> dict[str, str]:
     rows = await session.execute(select(KnowledgeBase.id, KnowledgeBase.collection))
     return {str(kb_id): collection for kb_id, collection in rows.all()}
-
-
-async def compile_context(session: AsyncSession, *, for_export: bool = False) -> CompileContext:
-    settings = get_settings()
-    return CompileContext(
-        ollama_url=settings.ollama_url,
-        knowledge_bases=await knowledge_base_collections(session),
-        database_url_for_vectors="" if for_export else settings.sync_database_url,
-    )
 
 
 async def latest_version_number(session: AsyncSession, flow_id: uuid.UUID) -> int:

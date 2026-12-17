@@ -10,20 +10,18 @@ import httpx
 from redis.asyncio import Redis
 from sqlalchemy import select
 
-from catalyflow.compiler.compile import CompiledSegment, CompileError, compile_flow
-from catalyflow.compiler.segment import GATES
 from catalyflow.config import get_settings
 from catalyflow.db.models import Approval, FlowVersion, Run
-from catalyflow.db.queries import compile_context
 from catalyflow.db.session import session_factory
 from catalyflow.engine.constants import EMBEDDING_MODEL, JUDGE_MODEL
+from catalyflow.engine.plan import GATES, FlowInvalid, PlannedSegment, plan_flow
+from catalyflow.engine.run import SegmentResult, humanize_error, run_segment
 from catalyflow.flowspec.blocks import START_TYPES
 from catalyflow.flowspec.model import Block, BlockType, FlowSpec
 from catalyflow.ollama import list_models, with_default_tag
 from catalyflow.runner import boundaries, persist, rawstore
 from catalyflow.runner.boundaries import Upstream
 from catalyflow.runner.events import StepEvent, StepStatus
-from catalyflow.runner.segment_runner import SegmentResult, humanize_error, run_segment
 from catalyflow.safety.guard import GUARD_MODEL
 
 logger = logging.getLogger(__name__)
@@ -90,7 +88,7 @@ async def ollama_problem(spec: FlowSpec) -> tuple[str, str] | None:
 async def execute_run(
     run_id: uuid.UUID, *, runner: Any = run_segment, publish: Publish = redis_publish
 ) -> None:
-    """執行一筆紀錄：編譯它綁定的版本，依段落樹逐段執行。"""
+    """執行一筆紀錄：依它綁定的版本切出段落樹，逐段執行。"""
     await _drive(run_id, None, runner, publish)
 
 
@@ -265,7 +263,6 @@ async def _drive(
             assert version is not None
             spec = FlowSpec.model_validate(version.spec)
             input_value, input_kind = run.input_ref, run.input_kind
-            ctx = await compile_context(session)
             await persist.mark_run(session, run_id, "running")
             await session.commit()
 
@@ -277,10 +274,10 @@ async def _drive(
         if problem is not None:
             block_id, message = problem
             await stop(block_id, StepStatus.FAILED, message, [])
-        compiled = compile_flow(spec, ctx)
-        child_of = {seg.entry_block: seg.index for seg in compiled.segments if seg.entry_block}
+        segments = plan_flow(spec)
+        child_of = {seg.entry_block: seg.index for seg in segments if seg.entry_block}
 
-        def upstream_of(gate: str, segment: CompiledSegment, text: str) -> Upstream | None:
+        def upstream_of(gate: str, segment: PlannedSegment, text: str) -> Upstream | None:
             """審核積木前面是 Agent 時，回傳評分要用的任務（Agent 指示）與原文（Agent 的輸入）。"""
             agent = feeds.get(gate)
             if agent is None or blocks[agent].type != BlockType.AGENT:
@@ -315,9 +312,9 @@ async def _drive(
 
         while work:
             index, text = work.pop(0)
-            segment = compiled.segments[index]
+            segment = segments[index]
             result = SegmentResult()
-            if segment.flow is not None:
+            if segment.block_ids:
                 result = await runner(segment, text, on_event)
             if result.failed_block is not None or result.error:
                 error = result.error or "積木執行失敗，請檢查積木設定與輸入後重試。"
@@ -370,8 +367,8 @@ async def _drive(
             await run_flow()
         except _Stop:
             pass
-        except CompileError as exc:
-            await finish("failed", f"流程無法編譯：{exc}")
+        except FlowInvalid as exc:
+            await finish("failed", f"流程設定有問題：{exc}")
         except Exception as exc:
             logger.exception("執行 %s 失敗", run_id)
             await finish("failed", humanize_error(exc, ""))

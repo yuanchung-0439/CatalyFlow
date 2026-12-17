@@ -4,9 +4,9 @@ from sqlalchemy import select
 
 from catalyflow.audit import AuditEvent
 from catalyflow.db.models import Run, RunStep
+from catalyflow.engine.run import SegmentResult
 from catalyflow.runner import pipeline
 from catalyflow.runner.pipeline import execute_run
-from catalyflow.runner.segment_runner import SegmentResult
 from catalyflow.safety import guard
 from catalyflow.safety.guard import GUARD_MODEL, GuardUnavailable
 from tests.pii_scan import find_raw_pii

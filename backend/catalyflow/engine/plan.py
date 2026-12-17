@@ -1,10 +1,20 @@
+"""把流程切成段落樹：文件解析之後切段，人工審核與安全檢查前後切段。"""
+
 from collections import defaultdict
 from dataclasses import dataclass
 
-from catalyflow.flowspec.model import BlockType, FlowSpec
+from catalyflow.engine.context import EngineContext
+from catalyflow.flowspec.model import BlockType, FlowSpec, ValidationIssue
+from catalyflow.flowspec.validate import validate_flow
 
 CUT_AFTER = {BlockType.DOC_PARSE}
 GATES = {BlockType.APPROVAL, BlockType.SAFETY}
+
+
+class FlowInvalid(Exception):
+    def __init__(self, issues: list[ValidationIssue]):
+        super().__init__("；".join(i.message for i in issues))
+        self.issues = issues
 
 
 @dataclass
@@ -14,6 +24,19 @@ class Segment:
     entry_block: str | None  # 這一段的輸入來自哪個切段點；None 表示從流程的起點開始
     parent: int | None  # 產生這一段輸入的段落
     exits: list[str]  # 這一段負責產生輸入的切段點
+
+
+@dataclass
+class PlannedSegment:
+    index: int
+    block_ids: list[str]
+    entry_block: str | None
+    parent: int | None
+    exits: list[str]
+    passthrough: list[str]  # 輸入原樣交給這些切段點（段落裡沒有積木在它們前面）
+    output_blocks: list[str]
+    spec: FlowSpec
+    ctx: EngineContext
 
 
 def topological_order(spec: FlowSpec) -> list[str]:
@@ -87,3 +110,29 @@ def split_segments(spec: FlowSpec) -> list[Segment]:
             tool for tool, targets in tool_targets.items() if not targets.isdisjoint(members)
         ))
     return segments
+
+
+def plan_flow(spec: FlowSpec, ctx: EngineContext | None = None) -> list[PlannedSegment]:
+    issues = validate_flow(spec)
+    if issues:
+        raise FlowInvalid(issues)
+    context = ctx or EngineContext()
+    types = {b.id: b.type for b in spec.blocks}
+    upstream = {link.target: link for link in spec.links if types[link.source] != BlockType.TOOL}
+    planned = []
+    for seg in split_segments(spec):
+        passthrough = [
+            b for b in seg.exits if b in upstream and upstream[b].source == seg.entry_block
+        ]
+        planned.append(PlannedSegment(
+            index=seg.index,
+            block_ids=list(seg.block_ids),
+            entry_block=seg.entry_block,
+            parent=seg.parent,
+            exits=list(seg.exits),
+            passthrough=passthrough,
+            output_blocks=[b for b in seg.block_ids if types[b] == BlockType.OUTPUT],
+            spec=spec,
+            ctx=context,
+        ))
+    return planned

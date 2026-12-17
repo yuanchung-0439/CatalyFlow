@@ -13,9 +13,9 @@ from catalyflow.config import get_settings
 from catalyflow.db.models import Run
 from catalyflow.db.models import TestCase as SavedTestCase
 from catalyflow.db.models import TestSet as SavedTestSet
+from catalyflow.engine.run import SegmentResult
 from catalyflow.runner import rawstore
 from catalyflow.runner.pipeline import execute_run
-from catalyflow.runner.segment_runner import SegmentResult
 from catalyflow.testing.testsets import test_set_directory as dataset_directory
 from tests.pii_scan import find_raw_pii
 from tests.runner.test_pipeline import FakeRunner, Published

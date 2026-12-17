@@ -5,10 +5,10 @@ from arq import cron, func
 
 from catalyflow.config import get_settings
 from catalyflow.db.models import utcnow
+from catalyflow.engine.run import run_segment
 from catalyflow.kb.ingest import ingest_document
 from catalyflow.queue import redis_settings
 from catalyflow.runner.pipeline import execute_run, resume_approved
-from catalyflow.runner.segment_runner import run_segment
 from catalyflow.scheduler import fire_due_schedules
 from catalyflow.testing.compare import comparison_runner, score_comparison_item
 

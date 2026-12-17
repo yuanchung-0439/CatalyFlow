@@ -4,11 +4,11 @@ import pytest
 from sqlalchemy import select
 
 from catalyflow.db.models import AuditEvent, Flow, Run
+from catalyflow.engine.run import SegmentResult
 from catalyflow.runner import boundaries, rawstore
 from catalyflow.runner.boundaries import BoundaryOutcome
 from catalyflow.runner.events import StepStatus
 from catalyflow.runner.pipeline import abort_run, execute_run
-from catalyflow.runner.segment_runner import SegmentResult
 from tests.pii_scan import find_raw_pii
 from tests.runner.test_pipeline import FakeRunner, Published
 from tests.specs import schedule_spec

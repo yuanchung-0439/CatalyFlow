@@ -10,12 +10,12 @@ from redis.exceptions import ConnectionError as RedisConnectionError
 from sqlalchemy import select
 
 from catalyflow.db.models import Run, RunOutput, RunStep
+from catalyflow.engine.run import SegmentResult
 from catalyflow.runner import boundaries, confidence, persist, pipeline
 from catalyflow.runner.boundaries import BoundaryOutcome
 from catalyflow.runner.events import StepEvent, StepStatus
 from catalyflow.runner.persist import PREVIEW_LIMIT, preview
 from catalyflow.runner.pipeline import execute_run, resume_run
-from catalyflow.runner.segment_runner import SegmentResult
 from tests.specs import (
     branch_approval_spec,
     condition_gate_spec,
@@ -37,12 +37,7 @@ class FakeRunner:
 
     async def __call__(self, seg, input_value, on_event, execute=None):
         self.calls.append((seg, input_value))
-        blocks = []
-        for node in seg.flow["data"]["nodes"]:
-            block = node["id"].split("__", 1)[0]
-            if not block.startswith("seg") and block not in blocks:
-                blocks.append(block)
-        for block in blocks:
+        for block in seg.block_ids:
             await on_event(StepEvent(block, StepStatus.RUNNING))
             await on_event(StepEvent(block, StepStatus.DONE, output=f"{block} 完成", elapsed_ms=5))
         return self.results.get(seg.index) or SegmentResult(
@@ -177,8 +172,7 @@ async def test_run_uses_version_it_was_created_with(client, queue, db):
     await client.put(f"/api/flows/{flow['id']}", json={"spec": echo_spec()})
     runner = FakeRunner()
     await execute_run(run_id, runner=runner, publish=Published())
-    node_ids = {n["id"] for n in runner.calls[0][0].flow["data"]["nodes"]}
-    assert "ag__agent" in node_ids
+    assert "ag" in runner.calls[0][0].block_ids
 
 
 async def test_failed_segment_marks_run_failed(client, queue, db):
@@ -261,7 +255,7 @@ async def test_step_database_failure_marks_run_failed(client, queue, db, monkeyp
     assert published[-1]["status"] == "failed"
 
 
-@pytest.mark.parametrize("stage", ["compile_context", "runner"])
+@pytest.mark.parametrize("stage", ["ollama_problem", "runner"])
 async def test_cancelled_run_is_marked_failed_and_reraises(client, queue, db, monkeypatch, stage):
     _, run_id = await create_text_run(client, queue, spec=echo_spec())
     entered = asyncio.Event()
@@ -270,8 +264,8 @@ async def test_cancelled_run_is_marked_failed_and_reraises(client, queue, db, mo
         entered.set()
         await asyncio.Event().wait()
 
-    if stage == "compile_context":
-        monkeypatch.setattr(pipeline, "compile_context", blocked)
+    if stage == "ollama_problem":
+        monkeypatch.setattr(pipeline, "ollama_problem", blocked)
     published = Published()
     task = asyncio.create_task(execute_run(run_id, runner=blocked, publish=published))
     await asyncio.wait_for(entered.wait(), timeout=5)

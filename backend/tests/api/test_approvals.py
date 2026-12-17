@@ -5,9 +5,9 @@ from sqlalchemy import select
 
 from catalyflow.config import get_settings
 from catalyflow.db.models import Approval, AuditEvent, Run, RunStep
+from catalyflow.engine.run import SegmentResult
 from catalyflow.runner import confidence, rawstore
 from catalyflow.runner.pipeline import execute_run, resume_approved
-from catalyflow.runner.segment_runner import SegmentResult
 from tests.pii_scan import find_raw_pii
 from tests.runner.test_pipeline import FakeRunner, Published, create_file_run
 from tests.specs import block, branch_approval_spec, link

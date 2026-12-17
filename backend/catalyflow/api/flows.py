@@ -1,9 +1,6 @@
 import hashlib
-import io
-import json
 import secrets
 import uuid
-import zipfile
 from dataclasses import asdict
 from datetime import datetime
 from typing import Annotated, Any
@@ -14,10 +11,8 @@ from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from catalyflow.compiler.compile import CompileError, compile_flow, flow_stats
 from catalyflow.db.models import Flow, FlowVersion, Run, utcnow
 from catalyflow.db.queries import (
-    compile_context,
     get_active_flow,
     get_version,
     knowledge_base_collections,
@@ -25,9 +20,9 @@ from catalyflow.db.queries import (
     new_flow_version,
 )
 from catalyflow.db.session import get_session
-from catalyflow.flowspec.model import BlockType, FlowSpec, ValidationIssue
+from catalyflow.flowspec.model import FlowSpec, ValidationIssue
 from catalyflow.flowspec.schedule import editable_spec
-from catalyflow.flowspec.validate import block_label, validate_flow
+from catalyflow.flowspec.validate import validate_flow
 from catalyflow.promotion import PromotionCheck, latest_promotions, promotion_check, set_live
 
 router = APIRouter(prefix="/flows", tags=["flows"])
@@ -36,20 +31,6 @@ Session = Annotated[AsyncSession, Depends(get_session)]
 
 def token_hash(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
-
-SEGMENT_README = """這個流程被切成 {count} 個 Langflow 流程檔，請從 segment-1.json 開始執行。
-CatalyFlow 會在「文件解析」之後，以及「人工審核」「安全檢查」前後切段：段與段之間由 CatalyFlow
-檢查內容或等人核准。在 Langflow 中使用時，請把前一段的輸出當作下一段的輸入："""
-ENTRY_README = {
-    BlockType.DOC_PARSE: (
-        "接在「{label}」（文件解析）之後，CatalyFlow 會先檢查解析出的文字有沒有提示注入"
-    ),
-    BlockType.APPROVAL: "接在「{label}」（人工審核）之後，審核者核准後才繼續",
-    BlockType.SAFETY: "接在「{label}」（安全檢查）之後，通過檢查才繼續",
-}
-KNOWLEDGE_README = (
-    "匯入 Langflow 後，請在每個知識庫積木對應的 PGVector 節點中自行填入 PostgreSQL 連線字串。"
-)
 
 
 class FlowCreate(BaseModel):
@@ -230,23 +211,6 @@ async def list_flows(session: Session) -> list[FlowListItem]:
     ]
 
 
-@router.get("/{flow_id}/stats")
-async def get_flow_stats(
-    flow_id: uuid.UUID, session: Session, version: int | None = None
-) -> dict[str, int]:
-    await require_flow(session, flow_id)
-    found = await require_version(session, flow_id, version)
-    spec, issues = parse_spec(found.spec)
-    if spec is None:
-        raise IssuesError(issues)
-    ctx = await compile_context(session, for_export=True)
-    try:
-        compiled = compile_flow(spec, ctx)
-    except CompileError as exc:
-        raise IssuesError(exc.issues) from exc
-    return flow_stats(spec, compiled)
-
-
 @router.get("/{flow_id}")
 async def get_flow(flow_id: uuid.UUID, session: Session, version: int | None = None) -> FlowDetail:
     flow = await require_flow(session, flow_id)
@@ -397,52 +361,6 @@ async def validate(
         known = set(await knowledge_base_collections(session))
         issues = validate_flow(spec, known_knowledge_bases=known)
     return {"issues": issues}
-
-
-@router.get("/{flow_id}/export")
-async def export_flow(flow_id: uuid.UUID, session: Session, version: int | None = None) -> Response:
-    flow = await require_flow(session, flow_id)
-    found = await require_version(session, flow_id, version)
-    spec = FlowSpec.model_validate(found.spec)
-    compiled = compile_flow(spec, await compile_context(session, for_export=True))
-    segments = [segment for segment in compiled.segments if segment.flow is not None]
-    count = len(segments)
-    has_knowledge = any(block.type == BlockType.KNOWLEDGE for block in spec.blocks)
-    stem = f"catalyflow-{flow.id.hex[:8]}-v{found.number}"
-    if count == 1 and not has_knowledge:
-        content = json.dumps(segments[0].flow, ensure_ascii=False, indent=2)
-        return Response(
-            content=content.encode(),
-            media_type="application/json",
-            headers={"Content-Disposition": f'attachment; filename="{stem}.json"'},
-        )
-    readme = ["CatalyFlow 匯出說明"]
-    if count > 1:
-        blocks = {block.id: block for block in spec.blocks}
-        lines = [SEGMENT_README.format(count=count)]
-        for number, segment in enumerate(segments, start=1):
-            entry = blocks.get(segment.entry_block or "")
-            note = "從流程的起點開始"
-            if entry is not None:
-                note = ENTRY_README[entry.type].format(label=block_label(entry))
-            lines.append(f"- segment-{number}.json：{note}。")
-        readme.append("\n".join(lines))
-    if has_knowledge:
-        readme.append(KNOWLEDGE_README)
-    readme.append(f"由 CatalyFlow 編譯，對應 Langflow {compiled.langflow_version}。")
-    buffer = io.BytesIO()
-    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
-        for number, segment in enumerate(segments, start=1):
-            archive.writestr(
-                f"segment-{number}.json",
-                json.dumps(segment.flow, ensure_ascii=False, indent=2),
-            )
-        archive.writestr("README.txt", "\n\n".join(readme) + "\n")
-    return Response(
-        content=buffer.getvalue(),
-        media_type="application/zip",
-        headers={"Content-Disposition": f'attachment; filename="{stem}.zip"'},
-    )
 
 
 @router.delete("/{flow_id}", status_code=204)
