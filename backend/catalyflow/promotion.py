@@ -69,6 +69,7 @@ async def promotion_check(
     if (
         "unscorable" not in baseline or "unscorable" not in candidate_stats
         or "execution_failed_without_expected" not in candidate_stats
+        or "execution_errors" not in baseline or "execution_errors" not in candidate_stats
     ):
         return PromotionCheck(
             False, "incomplete",
@@ -80,6 +81,14 @@ async def promotion_check(
             False, "incomplete",
             f"v{candidate.number} 有案例執行失敗且缺少預期答案，"
             "請檢查執行錯誤、補上預期答案後重新比較。",
+            **found,
+        )
+    errors = baseline["execution_errors"] + candidate_stats["execution_errors"]
+    if errors:
+        return PromotionCheck(
+            False, "incomplete",
+            f"比較中有 {errors} 次執行失敗，結果不能代表版本的表現。"
+            "請檢查執行錯誤（例如 Ollama 是否連得上）後重新比較。",
             **found,
         )
     if baseline["unscorable"] or candidate_stats["unscorable"]:

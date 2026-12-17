@@ -11,6 +11,7 @@ def stats(accuracy):
     return {
         "accuracy": accuracy, "avg_ms": 10, "passed": 0, "scored": 10,
         "unscorable": 0, "execution_failed": 0, "execution_failed_without_expected": 0,
+        "execution_errors": 0,
     }
 
 

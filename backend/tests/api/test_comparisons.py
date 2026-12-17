@@ -353,3 +353,22 @@ async def test_expired_original_output_blocks_promotion(client, db, queue, monke
     assert row["a"]["passed"] is True and row["b"]["passed"] is None
     assert row["b"]["output"] == "[Email_1]" and row["b"]["assessment"] == "unscorable"
     assert detail["summary"]["regressions"] == 0
+
+
+async def test_execution_failures_with_expected_block_promotion(client, db, queue, monkeypatch):
+    # Ollama 在比較期間斷線：兩版都 0%、沒有退步，但沒有任何有效證據，不能據此上線
+    flow_id = await two_versions(client)
+    test_set_id = await upload(client, flow_id, [{"input": "甲", "expected": "甲"}])
+    response = await start_comparison(client, flow_id, test_set_id)
+    assert response.status_code == 201, response.text
+
+    def run_case(version, text):
+        return SegmentResult(failed_block="out", error="無法連線到 Ollama。")
+
+    await execute_comparison_runs(db, queue, monkeypatch, run_case)
+    await score_jobs(queue)
+    detail = (await client.get(f"/api/comparisons/{response.json()['id']}")).json()
+    assert detail["summary"]["regressions"] == 0
+    summary = detail["summary"]
+    assert summary["a"]["execution_errors"] == summary["b"]["execution_errors"] == 1
+    await assert_incomplete_promotion(client, flow_id, "執行失敗")

@@ -334,6 +334,8 @@ def version_stats(
         "unscorable": unscorable,
         "execution_failed": failed,
         "execution_failed_without_expected": failed_without_expected,
+        # 執行本身出錯（例如 Ollama 斷線）：不是版本的表現，上線檢查不能把它當成有效結果
+        "execution_errors": sum(status == "failed" for _, status, _ in items),
     }
 
 
