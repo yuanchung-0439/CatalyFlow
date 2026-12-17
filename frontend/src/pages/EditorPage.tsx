@@ -20,7 +20,8 @@ import { SettingsPanel } from "../canvas/SettingsPanel";
 import { createDirtyTracker, guardLeave, setUnsavedChanges } from "../unsaved";
 import { PromoteDialog } from "../components/PromoteDialog";
 import { RunDialog } from "../components/RunDialog";
-import { StatusBadge } from "../components/StatusBadge";
+import { StatusBadge, statusLabel } from "../components/StatusBadge";
+import { batchActive } from "../batch";
 
 const PROGRESS_CLASS: Partial<Record<StepStatus, string>> = {
   done: "done",
@@ -58,7 +59,7 @@ function useBatch(batchId: string | null): Batch | null {
         .then((b) => {
           if (!active) return;
           setBatch(b);
-          if (b.stats.done + b.stats.failed < b.stats.total) timer = window.setTimeout(load, 3000);
+          if (batchActive(b.stats)) timer = window.setTimeout(load, 3000);
         })
         .catch(() => {
           if (active) timer = window.setTimeout(load, 5000);
@@ -355,7 +356,7 @@ function Editor({ flowId }: { flowId: string }) {
               >
                 {activeRun.names.map((name, i) => {
                   const status = batch?.runs.find((r) => r.id === activeRun.runIds[i])?.status;
-                  const mark = status === "done" ? "完成" : status === "failed" ? "失敗" : status === "running" ? "執行中" : "排隊中";
+                  const mark = statusLabel(status ?? "queued");
                   return <option key={i} value={i}>{name}（{mark}）</option>;
                 })}
               </select>

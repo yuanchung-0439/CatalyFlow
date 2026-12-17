@@ -24,6 +24,10 @@ const CLASSES: Record<RunStatus | StepStatus, string> = {
   blocked: "s-block",
 };
 
+export function statusLabel(status: RunStatus | StepStatus): string {
+  return LABELS[status];
+}
+
 export function StatusBadge({ status, label }: { status: RunStatus | StepStatus; label?: string }) {
   return (
     <span className={`status ${CLASSES[status]}`}>

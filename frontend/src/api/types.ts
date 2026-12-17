@@ -159,7 +159,10 @@ export interface RunDetail extends Run {
 export interface Batch {
   id: string;
   created_at: string;
-  stats: { total: number; queued: number; running: number; done: number; failed: number };
+  stats: {
+    total: number; queued: number; running: number; done: number; failed: number;
+    awaiting_approval?: number; rejected?: number; blocked?: number;
+  };
   runs: Run[];
 }
 

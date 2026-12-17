@@ -3,6 +3,7 @@ import { Link, useParams } from "react-router-dom";
 import { ApiError, api } from "../api/client";
 import type { Batch } from "../api/types";
 import { StatusBadge } from "../components/StatusBadge";
+import { batchActive, batchBreakdown, batchSettled } from "../batch";
 import { duration, relativeTime, runDuration } from "../format";
 
 export function BatchPage() {
@@ -19,7 +20,7 @@ export function BatchPage() {
         .then((b) => {
           if (!active) return;
           setBatch(b);
-          if (b.stats.done + b.stats.failed < b.stats.total) timer = window.setTimeout(load, 3000);
+          if (batchActive(b.stats)) timer = window.setTimeout(load, 3000);
         })
         .catch((e) => active && setError(e instanceof ApiError ? e.message : "無法載入這個批次。"));
     load();
@@ -32,7 +33,7 @@ export function BatchPage() {
   if (error) return <section className="page"><h1>找不到這個批次</h1><p className="lede">{error}</p></section>;
   if (!batch) return <section className="page loading">載入中…</section>;
   const { stats } = batch;
-  const finished = stats.done + stats.failed;
+  const breakdown = batchBreakdown(stats);
   const pct = (n: number) => `${(n / Math.max(1, stats.total)) * 100}%`;
 
   return (
@@ -42,7 +43,7 @@ export function BatchPage() {
           <h1 id="batch-title">批次，{stats.total} 份文件</h1>
           <p className="lede">
             {batch.runs[0]?.flow_name} 第 {batch.runs[0]?.version} 版，{relativeTime(batch.created_at)}建立。
-            已完成 {finished} / {stats.total}，其中 {stats.failed} 份失敗。
+            已處理 {batchSettled(stats)} / {stats.total}{breakdown && `（${breakdown}）`}。
           </p>
         </div>
         <Link className="btn" to="/runs">全部執行紀錄</Link>
@@ -51,6 +52,9 @@ export function BatchPage() {
         <span className="mini-bar" style={{ width: "100%", height: 10 }}>
           <i style={{ width: pct(stats.done), background: "var(--st-done)" }} />
           <i style={{ width: pct(stats.failed), background: "var(--st-fail)" }} />
+          <i style={{ width: pct(stats.awaiting_approval ?? 0), background: "var(--catalyst)" }} />
+          <i style={{ width: pct(stats.rejected ?? 0), background: "var(--port-doc)" }} />
+          <i style={{ width: pct(stats.blocked ?? 0), background: "var(--ink)" }} />
           <i style={{ width: pct(stats.running), background: "var(--st-run)" }} />
         </span>
       </div>
