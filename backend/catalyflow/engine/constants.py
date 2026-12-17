@@ -10,3 +10,5 @@ JUDGE_TEMPLATE = (
 JUDGE_YES = r"\W*是"
 TOOL_CALL_LIMIT = 8
 DEFAULT_TEMPERATURE = 0.2
+# 實測：breeze2:8b 3 次委派 0 次成功，qwen3:4b-instruct 3 次全成功
+RESEARCH_SUPERVISOR_MODEL = "qwen3:4b-instruct"

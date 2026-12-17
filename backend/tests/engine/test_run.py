@@ -151,7 +151,8 @@ async def test_gate_handoff_takes_the_upstream_port_value():
 
 
 async def test_phase2_template_specs_run_on_the_engine():
-    for path in sorted(TEMPLATES.glob("*.json")):
+    fixtures = Path(__file__).resolve().parents[1] / "fixtures"
+    for path in [*sorted(TEMPLATES.glob("*.json")), fixtures / "phase2-research-assistant.json"]:
         raw = json.loads(path.read_text(encoding="utf-8"))["spec"]
         for b in raw["blocks"]:
             if b["type"] == "knowledge":

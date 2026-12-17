@@ -192,3 +192,32 @@ def test_guide_describes_every_block_that_exists():
     missing = [block.label for block in BLOCKS.values() if f"- {block.label}：" not in guide]
     assert missing == []
     assert "第二階段開放" not in guide
+
+
+def test_research_template_has_a_supervisor_with_two_subagents():
+    from catalyflow.engine.constants import RESEARCH_SUPERVISOR_MODEL
+
+    template = next(t for t in load_templates(TEMPLATES) if t.key == "research-assistant")
+    spec = with_knowledge_base(template.spec, "kb")
+    blocks = {b["id"]: b for b in spec["blocks"]}
+    assert {bid: b["type"] for bid, b in blocks.items()} == {
+        "question": "input", "lead": "agent", "researcher": "agent", "writer": "agent",
+        "docs": "knowledge", "web": "tool", "review": "approval", "reply": "output"}
+    links = {(k["source"], k["source_port"], k["target"], k["target_port"]) for k in spec["links"]}
+    assert links == {
+        ("question", "out", "lead", "in"), ("researcher", "as_tool", "lead", "tools"),
+        ("writer", "as_tool", "lead", "tools"), ("docs", "as_tool", "researcher", "tools"),
+        ("web", "out", "researcher", "tools"), ("lead", "out", "review", "in"),
+        ("review", "out", "reply", "in")}
+    assert validate_flow(FlowSpec.model_validate(spec), {"kb"}) == []
+    assert blocks["lead"]["settings"]["model"] == RESEARCH_SUPERVISOR_MODEL
+    assert blocks["web"]["settings"]["tool_kind"] == "url_reader"
+    assert blocks["review"]["settings"]["threshold"] == 70
+    description = "研究主管把問題交給查資料 Agent 與寫稿 Agent，整理後送審核再回答。"
+    assert template.description == description
+
+
+def test_guide_explains_collaboration_without_langflow():
+    guide = (TEMPLATES / "knowledge" / "catalyflow-guide.md").read_text(encoding="utf-8")
+    assert "下屬" in guide and "當作工具" in guide and "langflow" not in guide.lower()
+    assert "切段" not in guide and "lfx" not in guide

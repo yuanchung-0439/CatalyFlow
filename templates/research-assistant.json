@@ -1,22 +1,166 @@
 {
   "key": "research-assistant",
   "name": "研究助理",
-  "description": "先從知識庫找出相關段落，再由 Agent 回答，需要算數字時會用計算機。",
-  "knowledge_base": {"name": "CatalyFlow 使用說明", "documents": ["knowledge/catalyflow-guide.md"]},
+  "description": "研究主管把問題交給查資料 Agent 與寫稿 Agent，整理後送審核再回答。",
+  "knowledge_base": {
+    "name": "CatalyFlow 使用說明",
+    "documents": [
+      "knowledge/catalyflow-guide.md"
+    ]
+  },
   "spec": {
     "format_version": 1,
     "blocks": [
-      {"id": "question", "type": "input", "settings": {"label": "問題", "kind": "text"}, "position": {"x": 0, "y": 120}},
-      {"id": "lookup", "type": "knowledge", "settings": {"label": "查使用說明", "knowledge_base_id": "", "top_k": 4}, "position": {"x": 260, "y": 120}},
-      {"id": "calc", "type": "tool", "settings": {"label": "計算機", "tool_kind": "calculator"}, "position": {"x": 260, "y": 320}},
-      {"id": "answer", "type": "agent", "settings": {"label": "回答問題", "model": "breeze2:8b", "temperature": 0.2, "instructions": "你是研究助理。只根據提供的參考資料回答，用繁體中文，答案簡潔。資料中找不到答案時，直接說找不到。需要計算時使用計算機工具。"}, "position": {"x": 560, "y": 160}},
-      {"id": "reply", "type": "output", "settings": {"label": "回答"}, "position": {"x": 840, "y": 160}}
+      {
+        "id": "question",
+        "type": "input",
+        "settings": {
+          "label": "問題",
+          "kind": "text"
+        },
+        "position": {
+          "x": 0,
+          "y": 160
+        }
+      },
+      {
+        "id": "lead",
+        "type": "agent",
+        "settings": {
+          "label": "研究主管",
+          "model": "qwen3:4b-instruct",
+          "temperature": 0.2,
+          "instructions": "你是研究主管，負責分派工作，不要自己編造答案。先把問題交給查資料 Agent，請它找出相關資料；再把找到的資料和問題交給寫稿 Agent，請它寫成回答。最後用繁體中文交出寫稿 Agent 的回答，資料不足時直接說找不到。"
+        },
+        "position": {
+          "x": 300,
+          "y": 160
+        }
+      },
+      {
+        "id": "researcher",
+        "type": "agent",
+        "settings": {
+          "label": "查資料 Agent",
+          "model": "breeze2:8b",
+          "temperature": 0.2,
+          "when_to_use": "需要查 CatalyFlow 的使用說明或網頁資料時",
+          "instructions": "你負責查資料。只根據知識庫與網頁讀到的內容回答，不要加入自己的推測。用繁體中文列出找到的重點，並註明每一點來自知識庫還是哪個網址。找不到就說找不到。"
+        },
+        "position": {
+          "x": 180,
+          "y": 420
+        }
+      },
+      {
+        "id": "writer",
+        "type": "agent",
+        "settings": {
+          "label": "寫稿 Agent",
+          "model": "breeze2:8b",
+          "temperature": 0.2,
+          "when_to_use": "已經有資料，需要寫成給使用者看的回答時",
+          "instructions": "你負責把資料寫成回答。用繁體中文條列重點，每一點後面用括號註明資料來源。只使用交給你的資料，資料沒有提到的不要寫。"
+        },
+        "position": {
+          "x": 460,
+          "y": 420
+        }
+      },
+      {
+        "id": "docs",
+        "type": "knowledge",
+        "settings": {
+          "label": "CatalyFlow 使用說明",
+          "knowledge_base_id": "",
+          "top_k": 4
+        },
+        "position": {
+          "x": 60,
+          "y": 660
+        }
+      },
+      {
+        "id": "web",
+        "type": "tool",
+        "settings": {
+          "label": "讀取網頁",
+          "tool_kind": "url_reader"
+        },
+        "position": {
+          "x": 300,
+          "y": 660
+        }
+      },
+      {
+        "id": "review",
+        "type": "approval",
+        "settings": {
+          "label": "確認回答",
+          "mode": "low_confidence",
+          "threshold": 70,
+          "instructions": "請確認回答有根據資料，沒有編造的內容"
+        },
+        "position": {
+          "x": 600,
+          "y": 160
+        }
+      },
+      {
+        "id": "reply",
+        "type": "output",
+        "settings": {
+          "label": "回答"
+        },
+        "position": {
+          "x": 880,
+          "y": 160
+        }
+      }
     ],
     "links": [
-      {"source": "question", "source_port": "out", "target": "lookup", "target_port": "in"},
-      {"source": "lookup", "source_port": "out", "target": "answer", "target_port": "in"},
-      {"source": "calc", "source_port": "out", "target": "answer", "target_port": "tools"},
-      {"source": "answer", "source_port": "out", "target": "reply", "target_port": "in"}
+      {
+        "source": "question",
+        "source_port": "out",
+        "target": "lead",
+        "target_port": "in"
+      },
+      {
+        "source": "researcher",
+        "source_port": "as_tool",
+        "target": "lead",
+        "target_port": "tools"
+      },
+      {
+        "source": "writer",
+        "source_port": "as_tool",
+        "target": "lead",
+        "target_port": "tools"
+      },
+      {
+        "source": "docs",
+        "source_port": "as_tool",
+        "target": "researcher",
+        "target_port": "tools"
+      },
+      {
+        "source": "web",
+        "source_port": "out",
+        "target": "researcher",
+        "target_port": "tools"
+      },
+      {
+        "source": "lead",
+        "source_port": "out",
+        "target": "review",
+        "target_port": "in"
+      },
+      {
+        "source": "review",
+        "source_port": "out",
+        "target": "reply",
+        "target_port": "in"
+      }
     ]
   }
 }
