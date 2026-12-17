@@ -19,6 +19,7 @@ import { toRunStep, useRunProgress } from "../canvas/RunOverlay";
 import { SettingsPanel } from "../canvas/SettingsPanel";
 import { createDirtyTracker, guardLeave, setUnsavedChanges } from "../unsaved";
 import { PromoteDialog } from "../components/PromoteDialog";
+import { VersionsDialog } from "../components/VersionsDialog";
 import { RunDialog } from "../components/RunDialog";
 import { StatusBadge, statusLabel } from "../components/StatusBadge";
 import { batchActive } from "../batch";
@@ -81,6 +82,7 @@ function Editor({ flowId }: { flowId: string }) {
   const [version, setVersion] = useState(0);
   const [liveVersion, setLiveVersion] = useState<number | null>(null);
   const [promoting, setPromoting] = useState(false);
+  const [showVersions, setShowVersions] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [dirty, setDirty] = useState(false);
@@ -281,6 +283,9 @@ function Editor({ flowId }: { flowId: string }) {
             <span className={dirty ? "dirty" : undefined}>
               {loaded ? (dirty ? "有未儲存的變更" : `第 ${version} 版，已儲存`) : "載入中…"}
             </span>
+            <button className="link-btn" type="button" onClick={() => setShowVersions(true)} disabled={!loaded}>
+              版本紀錄
+            </button>
           </div>
           <button className="btn" type="button" onClick={check} disabled={!loaded}>檢查流程</button>
           <button className="btn" type="button" onClick={exportFlow} disabled={!loaded}>匯出到 Langflow</button>
@@ -377,6 +382,7 @@ function Editor({ flowId }: { flowId: string }) {
         )}
       </div>
       {dialogOpen && <RunDialog kind={inputKind} onSubmit={startRun} onClose={() => setDialogOpen(false)} />}
+      {showVersions && <VersionsDialog flowId={flowId} onClose={() => setShowVersions(false)} />}
       {promoting && (
         <PromoteDialog
           flowId={flowId}

@@ -361,6 +361,10 @@ h2 { font-size: 17px; font-weight: 700; margin: 0 0 12px; }
 .run-dialog::backdrop { background: rgba(26, 34, 51, .35); }
 .run-dialog form { display: grid; gap: 14px; }
 .run-dialog h2 { margin: 0; font-family: var(--note); font-size: 22px; }
+.version-records { list-style: none; margin: 14px 0; padding: 0; display: grid; gap: 8px; max-height: 60vh; overflow: auto; }
+.version-records li { border: 1px solid var(--hair); border-radius: 8px; padding: 10px 12px; display: grid; gap: 2px; }
+.version-records li.live { border-color: #8CCBB9; background: #F3FAF7; }
+.version-records p { margin: 4px 0 0; }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; }
 .runbar select { width: auto; }
 .runbar .error { color: var(--st-fail); }
