@@ -108,7 +108,8 @@ async def test_comparison_scores_and_flags_regressions(client, db, queue, monkey
     await execute_comparison_runs(db, queue, monkeypatch, run_case)
     # 評分工作排在所有執行之後；這段期間進度要看得出執行已經完成
     executed = (await client.get(detail_url)).json()
-    assert executed["progress"] == {"finished": 6, "scored": 2, "total": 6}  # 預期答案空白的 2 筆不必等評分
+    # 預期答案空白的 2 筆不必等評分
+    assert executed["progress"] == {"finished": 6, "scored": 2, "total": 6}
     await score_jobs(queue)
     detail = (await client.get(detail_url)).json()
     assert detail["status"] == "done" and detail["finished_at"]
