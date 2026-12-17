@@ -5,7 +5,7 @@ from sqlalchemy import text
 # 使用者自己提供的原始資料，不是 CatalyFlow 產生的執行紀錄：
 # 知識庫的向量資料表存放上傳文件的段落
 EXCLUDED_TABLES = {
-    "alembic_version", "langchain_pg_embedding", "langchain_pg_collection",
+    "alembic_version", "kb_chunks", "langchain_pg_embedding", "langchain_pg_collection",
 }
 
 

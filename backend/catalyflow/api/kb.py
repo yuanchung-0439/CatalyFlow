@@ -1,4 +1,3 @@
-import asyncio
 import logging
 import shutil
 import uuid
@@ -16,7 +15,6 @@ from catalyflow.api.runs import SUPPORTED_TEXT, check_upload
 from catalyflow.config import get_settings
 from catalyflow.db.models import KbDocument, KnowledgeBase
 from catalyflow.db.session import get_session
-from catalyflow.kb import ingest
 from catalyflow.queue import JobQueue, get_queue
 
 router = APIRouter(prefix="/knowledge-bases", tags=["knowledge"])
@@ -63,11 +61,6 @@ async def create_kb(body: KbCreate, session: Session) -> dict[str, str]:
         raise HTTPException(400, "請輸入知識庫名稱。")
     kb_id = uuid.uuid4()
     kb = KnowledgeBase(id=kb_id, name=name, collection=f"kb_{kb_id.hex}")
-    try:
-        await asyncio.to_thread(ingest.vector_store, kb.collection)
-    except Exception as exc:
-        logger.exception("無法建立知識庫 %s 的向量集合", kb_id)
-        raise HTTPException(503, "無法建立知識庫的向量集合，請確認資料庫連線後重試。") from exc
     session.add(kb)
     await session.commit()
     return {"id": str(kb.id), "name": kb.name}
@@ -129,13 +122,12 @@ async def upload_documents(
 
 @router.delete("/{kb_id}/documents/{doc_id}", status_code=204)
 async def delete_document(kb_id: uuid.UUID, doc_id: uuid.UUID, session: Session) -> Response:
-    kb = await require_kb(session, kb_id)
+    await require_kb(session, kb_id)
     doc = await session.get(KbDocument, doc_id, with_for_update=True)
     if doc is None or doc.kb_id != kb_id:
         raise HTTPException(404, "找不到這份文件。")
     if doc.status in {"queued", "processing"}:
         raise HTTPException(409, "這份文件還在處理中，完成後再移除。")
-    await asyncio.to_thread(ingest.delete_vectors, kb.collection, doc.id, doc.chunks)
     await session.delete(doc)
     await session.commit()
     shutil.rmtree(kb_dir(kb_id) / str(doc_id), ignore_errors=True)

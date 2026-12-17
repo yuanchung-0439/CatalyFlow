@@ -18,7 +18,6 @@ from catalyflow.db.models import Flow, KbDocument, KnowledgeBase
 from catalyflow.db.queries import new_flow_version
 from catalyflow.db.session import session_factory
 from catalyflow.flowspec.model import BlockType, FlowSpec
-from catalyflow.kb import ingest
 from catalyflow.promotion import set_live
 from catalyflow.queue import JobQueue, get_queue
 from catalyflow.testing import testsets
@@ -96,7 +95,6 @@ async def ensure_knowledge_base(
     if kb is None:
         kb_id = uuid.uuid4()
         kb = KnowledgeBase(id=kb_id, name=template.knowledge_base, collection=f"kb_{kb_id.hex}")
-        await asyncio.to_thread(ingest.vector_store, kb.collection)
         session.add(kb)
         await session.commit()
     existing = set(

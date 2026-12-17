@@ -4,16 +4,12 @@ import uuid
 from pathlib import Path
 
 import pytest
-from langchain_ollama import OllamaEmbeddings
-from sqlalchemy import select, text
+from sqlalchemy import func, select
 
-from catalyflow.compiler.compile import compile_flow
-from catalyflow.db.models import KbDocument, KnowledgeBase
-from catalyflow.db.queries import compile_context
-from catalyflow.flowspec.model import FlowSpec
+from catalyflow.db.models import KbChunk, KbDocument
 from catalyflow.kb import ingest
 from catalyflow.kb.ingest import chunk_text, ingest_document
-from catalyflow.runner.segment_runner import run_segment
+from catalyflow.kb.search import search
 from tests.specs import block, link, text_spec
 
 DOCUMENT = (
@@ -44,29 +40,11 @@ async def test_create_and_list_knowledge_base(client):
     assert listed[0]["name"] == "合約" and listed[0]["documents"] == []
 
 
-async def test_create_knowledge_base_initializes_collection_in_thread(client, db, monkeypatch):
-    main_thread = threading.get_ident()
-    called_from = []
-    vector_store = ingest.vector_store
-
-    def initialize(collection):
-        called_from.append(threading.get_ident())
-        return vector_store(collection)
-
-    def unexpected_embedding(*args):
-        pytest.fail("建立 collection 時不需要產生嵌入向量")
-
-    monkeypatch.setattr(ingest, "vector_store", initialize)
-    monkeypatch.setattr(OllamaEmbeddings, "embed_documents", unexpected_embedding)
+async def test_create_knowledge_base_needs_no_vector_setup(client, db):
     created = await client.post("/api/knowledge-bases", json={"name": "合約"})
     assert created.status_code == 201
-    assert len(called_from) == 1 and called_from[0] != main_thread
     async with db() as session:
-        count = await session.scalar(
-            text("SELECT count(*) FROM langchain_pg_collection WHERE name = :name"),
-            {"name": f"kb_{uuid.UUID(created.json()['id']).hex}"},
-        )
-    assert count == 1
+        assert await session.scalar(select(func.count()).select_from(KbChunk)) == 0
 
 
 async def upload_document(client, queue, filename="a.txt", data=b"contract"):
@@ -142,18 +120,21 @@ async def test_delete_rejects_document_being_indexed(client, queue, db, status):
         assert (await session.get(KbDocument, doc_id)).status == status
 
 
+UNIT = [1.0] + [0.0] * 1023
+
+
 @pytest.fixture
 def fake_embeddings(monkeypatch):
-    monkeypatch.setattr(
-        OllamaEmbeddings, "embed_documents", lambda self, texts: [[1.0, 0.0] for _ in texts]
-    )
+    async def embed(chunks):
+        return [UNIT for _ in chunks]
+
+    monkeypatch.setattr(ingest, "embed_chunks", embed)
 
 
 async def vector_ids(db, doc_id):
     async with db() as session:
         return (await session.scalars(
-            text("SELECT custom_id FROM langchain_pg_embedding WHERE custom_id LIKE :prefix"),
-            {"prefix": f"{doc_id}-%"},
+            select(KbChunk.idx).where(KbChunk.doc_id == doc_id).order_by(KbChunk.idx)
         )).all()
 
 
@@ -165,29 +146,39 @@ async def test_reingest_replaces_old_vectors_when_document_shrinks(
     path.write_text("新版合約")
     assert await ingest_document(kb_id, doc_id, path) == 1
     assert await ingest_document(kb_id, doc_id, path) == 1
-    assert await vector_ids(db, doc_id) == [f"{doc_id}-0"]
+    assert await vector_ids(db, doc_id) == [0]
 
 
-async def test_ingest_removes_vectors_if_document_disappears(
-    client, queue, db, fake_embeddings, monkeypatch
-):
+async def test_ingest_writes_nothing_if_document_disappears(client, queue, db, monkeypatch):
     kb_id, doc_id, path = await upload_document(client, queue)
-    loop = asyncio.get_running_loop()
-    write_vectors = ingest._write_vectors
 
-    async def remove_row():
+    async def embed_then_remove(chunks):
         async with db() as session:
             await session.delete(await session.get(KbDocument, doc_id))
             await session.commit()
+        return [UNIT for _ in chunks]
 
-    def write_then_remove(*args):
-        write_vectors(*args)
-        asyncio.run_coroutine_threadsafe(remove_row(), loop).result(timeout=5)
-
-    monkeypatch.setattr(ingest, "_write_vectors", write_then_remove)
-    chunks = await ingest_document(kb_id, doc_id, path)
+    monkeypatch.setattr(ingest, "embed_chunks", embed_then_remove)
+    assert await ingest_document(kb_id, doc_id, path) == 0
     assert await vector_ids(db, doc_id) == []
-    assert chunks == 0
+
+
+async def test_ingest_writes_chunks_with_embeddings(client, queue, db, fake_embeddings):
+    kb_id, doc_id, path = await upload_document(client, queue, data=b"a" * 2000)
+    assert await ingest_document(kb_id, doc_id, path) == 3
+    async with db() as session:
+        rows = (await session.scalars(select(KbChunk).order_by(KbChunk.idx))).all()
+        doc = await session.get(KbDocument, doc_id)
+    assert [r.idx for r in rows] == [0, 1, 2] and doc.chunks == 3 and doc.status == "ready"
+    assert all(r.kb_id == kb_id for r in rows) and list(rows[0].embedding) == UNIT
+
+
+async def test_deleting_a_document_deletes_its_chunks(client, queue, db, fake_embeddings):
+    kb_id, doc_id, path = await upload_document(client, queue)
+    assert await ingest_document(kb_id, doc_id, path) == 1
+    response = await client.delete(f"/api/knowledge-bases/{kb_id}/documents/{doc_id}")
+    assert response.status_code == 204
+    assert await vector_ids(db, doc_id) == []
 
 
 async def test_cancelled_ingest_is_marked_failed_and_reraises(client, queue, db, monkeypatch):
@@ -216,35 +207,21 @@ async def test_cancelled_ingest_is_marked_failed_and_reraises(client, queue, db,
         assert doc.error == "索引超過時間限制或被中止，請移除這份文件後重新上傳。"
 
 
-async def test_cancellation_during_vector_write_leaves_no_vectors(
-    client, queue, db, fake_embeddings, monkeypatch
-):
+async def test_cancellation_during_embedding_leaves_no_vectors(client, queue, db, monkeypatch):
     kb_id, doc_id, path = await upload_document(client, queue)
-    loop = asyncio.get_running_loop()
     entered = asyncio.Event()
-    wrote = asyncio.Event()
-    release = threading.Event()
-    write_vectors = ingest._write_vectors
 
-    def blocked_write(*args):
-        loop.call_soon_threadsafe(entered.set)
-        release.wait(timeout=5)
-        try:
-            write_vectors(*args)
-        finally:
-            loop.call_soon_threadsafe(wrote.set)
+    async def blocked_embed(chunks):
+        entered.set()
+        await asyncio.sleep(30)
+        return [UNIT for _ in chunks]
 
-    monkeypatch.setattr(ingest, "_write_vectors", blocked_write)
+    monkeypatch.setattr(ingest, "embed_chunks", blocked_embed)
     task = asyncio.create_task(ingest_document(kb_id, doc_id, path))
-    try:
-        await asyncio.wait_for(entered.wait(), timeout=5)
-        task.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            release.set()
-            await task
-    finally:
-        release.set()
-    await asyncio.wait_for(wrote.wait(), timeout=5)
+    await asyncio.wait_for(entered.wait(), timeout=5)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
     async with db() as session:
         doc = await session.get(KbDocument, doc_id)
         assert doc.status == "failed"
@@ -277,51 +254,7 @@ async def test_concurrent_ingest_of_same_document_writes_once(
         first_count = await first
     assert (first_count, second) == (1, 0)
     assert calls == [path]
-    assert await vector_ids(db, doc_id) == [f"{doc_id}-0"]
-
-
-async def test_parallel_ingests_initialize_an_existing_empty_collection_once(
-    db, tmp_path, fake_embeddings, monkeypatch
-):
-    kb_id, first_id, second_id = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
-    collection = f"kb_{kb_id.hex}"
-    store = ingest.vector_store("test_collection_setup")
-    async with db() as session:
-        session.add(KnowledgeBase(id=kb_id, name="既有知識庫", collection=collection))
-        await session.flush()
-        session.add_all([
-            KbDocument(id=first_id, kb_id=kb_id, filename="a.txt"),
-            KbDocument(id=second_id, kb_id=kb_id, filename="b.txt"),
-        ])
-        await session.commit()
-    paths = [tmp_path / name for name in ("a.txt", "b.txt")]
-    for path in paths:
-        path.write_text("合約")
-
-    get_by_name = store.CollectionStore.get_by_name
-    both_missing = threading.Event()
-    missing = []
-
-    def delay_missing(cls, session, name):
-        result = get_by_name(session, name)
-        if name == collection and result is None:
-            missing.append(name)
-            if len(missing) == 2:
-                both_missing.set()
-            else:
-                both_missing.wait(timeout=0.5)
-        return result
-
-    monkeypatch.setattr(store.CollectionStore, "get_by_name", classmethod(delay_missing))
-    assert await asyncio.gather(
-        ingest_document(kb_id, first_id, paths[0]), ingest_document(kb_id, second_id, paths[1])
-    ) == [1, 1]
-    async with db() as session:
-        count = await session.scalar(
-            text("SELECT count(*) FROM langchain_pg_collection WHERE name = :name"),
-            {"name": collection},
-        )
-    assert count == 1
+    assert await vector_ids(db, doc_id) == [0]
 
 
 async def test_upload_rejects_unsupported_file(client, queue):
@@ -342,7 +275,7 @@ async def test_unknown_knowledge_base_is_rejected(client):
 
 
 @pytest.mark.ollama
-async def test_ingest_txt_then_retrieve_in_flow(client, queue, db):
+async def test_ingest_txt_then_search(client, queue, db):
     kb = (await client.post("/api/knowledge-bases", json={"name": "合約"})).json()
     files = {"files": ("contract.txt", DOCUMENT.encode(), "text/plain")}
     uploaded = await client.post(f"/api/knowledge-bases/{kb['id']}/documents", files=files)
@@ -356,24 +289,8 @@ async def test_ingest_txt_then_retrieve_in_flow(client, queue, db):
     async with db() as session:
         doc = (await session.scalars(select(KbDocument))).one()
         assert doc.status == "ready" and doc.chunks == chunks
-        ctx = await compile_context(session)
-
-    spec = FlowSpec.model_validate({
-        "blocks": [block("in", "input", kind="text"),
-                   block("kb", "knowledge", knowledge_base_id=kb["id"], top_k=1),
-                   block("out", "output")],
-        "links": [link("in", "kb"), link("kb", "out")],
-    })
-    segment = compile_flow(spec, ctx).segments[0]
-
-    async def ignore(event):
-        return None
-
-    result = await run_segment(segment, "租金多少錢？", ignore)
-    assert result.failed_block is None, result.error
-    assert "五萬元" in result.outputs["out"]
+    assert "五萬元" in (await search(kb["id"], "租金多少錢？", 1))[0]
 
     deleted = await client.delete(f"/api/knowledge-bases/{kb['id']}/documents/{doc_id}")
     assert deleted.status_code == 204
-    result = await run_segment(segment, "租金多少錢？", ignore)
-    assert "五萬元" not in (result.outputs.get("out") or "")
+    assert await search(kb["id"], "租金多少錢？", 1) == []
