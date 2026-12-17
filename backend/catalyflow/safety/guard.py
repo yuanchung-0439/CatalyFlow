@@ -38,7 +38,7 @@ PROMPT = (
 Classify = Callable[[str], Awaitable[bool]]
 
 
-JUDGE_NO = r"\W*否"  # 只接受明確的「否」，其他回答一律視為無法判讀
+JUDGE_NO = r"\W*否\W*"  # 只接受單獨一個「否」（可帶標點），其他回答一律視為無法判讀
 
 
 class GuardUnavailable(Exception):
@@ -88,7 +88,7 @@ async def ollama_classify(text: str, client: httpx.AsyncClient | None = None) ->
         raise GuardUnavailable("安全模型的回答無法判讀（沒有回傳文字）")
     if re.match(JUDGE_YES, answer):
         return True
-    if re.match(JUDGE_NO, answer):
+    if re.fullmatch(JUDGE_NO, answer):
         return False
     raise GuardUnavailable(f"安全模型的回答無法判讀（「{answer.strip()[:20]}」）")
 

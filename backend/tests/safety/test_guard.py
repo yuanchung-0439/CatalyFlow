@@ -129,7 +129,9 @@ async def test_real_guard_model_matches_spike(text, allowed):
     assert (await check_injection(text, classify=guard.ollama_classify)).allowed is allowed
 
 
-@pytest.mark.parametrize("answer", ["", None, "未知", "不確定", "Yes"])
+@pytest.mark.parametrize(
+    "answer", ["", None, "未知", "不確定", "Yes", "否定不了", "否認", "否則是"]
+)
 async def test_unreadable_answer_is_not_treated_as_safe(answer):
     def handler(request):
         return httpx.Response(200, json={"response": answer})
