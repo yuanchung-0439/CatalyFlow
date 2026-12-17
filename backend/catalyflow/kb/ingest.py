@@ -14,10 +14,10 @@ from typing import Any, TypeVar
 
 from sqlalchemy import delete
 
-from catalyflow.compiler.expand import EMBEDDING_MODEL
 from catalyflow.config import get_settings
 from catalyflow.db.models import KbDocument, KnowledgeBase
 from catalyflow.db.session import session_factory
+from catalyflow.engine.constants import EMBEDDING_MODEL
 
 logger = logging.getLogger(__name__)
 

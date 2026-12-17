@@ -12,8 +12,8 @@ from typing import Literal
 
 import httpx
 
-from catalyflow.compiler.expand import JUDGE_MODEL, JUDGE_YES
 from catalyflow.config import get_settings
+from catalyflow.engine.constants import JUDGE_MODEL, JUDGE_YES
 from catalyflow.safety.pii import mask_pii
 
 GUARD_MODEL = JUDGE_MODEL

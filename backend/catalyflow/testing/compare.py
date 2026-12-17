@@ -11,7 +11,6 @@ from sqlalchemy import ColumnElement, and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from catalyflow.compiler.compile import CompiledSegment
-from catalyflow.compiler.expand import JUDGE_MODEL
 from catalyflow.db.models import (
     Comparison,
     ComparisonItem,
@@ -22,6 +21,7 @@ from catalyflow.db.models import (
     TestSet,
 )
 from catalyflow.db.session import session_factory
+from catalyflow.engine.constants import JUDGE_MODEL
 from catalyflow.queue import JobQueue, get_queue
 from catalyflow.runner import persist, rawstore
 from catalyflow.runner.segment_runner import OnEvent, SegmentResult

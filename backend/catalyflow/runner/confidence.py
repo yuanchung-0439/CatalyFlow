@@ -7,8 +7,8 @@ from typing import Any
 
 import httpx
 
-from catalyflow.compiler.expand import JUDGE_MODEL
 from catalyflow.config import get_settings
+from catalyflow.engine.constants import JUDGE_MODEL
 
 logger = logging.getLogger(__name__)
 

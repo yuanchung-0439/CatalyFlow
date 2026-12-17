@@ -11,12 +11,12 @@ from redis.asyncio import Redis
 from sqlalchemy import select
 
 from catalyflow.compiler.compile import CompiledSegment, CompileError, compile_flow
-from catalyflow.compiler.expand import EMBEDDING_MODEL, JUDGE_MODEL
 from catalyflow.compiler.segment import GATES
 from catalyflow.config import get_settings
 from catalyflow.db.models import Approval, FlowVersion, Run
 from catalyflow.db.queries import compile_context
 from catalyflow.db.session import session_factory
+from catalyflow.engine.constants import EMBEDDING_MODEL, JUDGE_MODEL
 from catalyflow.flowspec.blocks import START_TYPES
 from catalyflow.flowspec.model import Block, BlockType, FlowSpec
 from catalyflow.ollama import list_models, with_default_tag

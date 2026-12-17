@@ -3,8 +3,8 @@ import re
 from collections.abc import Callable
 from typing import Literal
 
-from catalyflow.compiler.expand import JUDGE_MODEL, JUDGE_YES
 from catalyflow.config import get_settings
+from catalyflow.engine.constants import JUDGE_MODEL, JUDGE_YES
 
 ScoreMode = Literal["exact", "contains", "judge"]
 Judge = Callable[[str, str], str]
