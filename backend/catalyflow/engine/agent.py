@@ -116,6 +116,10 @@ async def run_agent(block: Block, text: str, seg: "PlannedSegment", on_event: "O
     busy_ms: dict[str, int] = {}  # 被找過的積木 → 累計執行時間
     used = 0
 
+    def next_seq() -> int:
+        seg.call_seq[block.id] = seg.call_seq.get(block.id, 0) + 1
+        return seg.call_seq[block.id]
+
     async def use(call: ToolCall, seq: int) -> str:
         tool = tools.get(call.name)
         if tool is None:
@@ -165,11 +169,11 @@ async def run_agent(block: Block, text: str, seg: "PlannedSegment", on_event: "O
         })
         for call in calls:
             used += 1
-            result = await use(call, used)
+            result = await use(call, next_seq())
             messages.append({"role": "tool", "tool_name": call.name, "content": result})
         if used >= limit:
             note = LIMIT_NOTE.format(limit=limit)
-            await on_event(CallEvent(block.id, block.id, used + 1, "limit", result=note))
+            await on_event(CallEvent(block.id, block.id, next_seq(), "limit", result=note))
             messages.append({"role": "user", "content": LIMIT_PROMPT})
             final = await seg.ctx.chat(model, messages, tools=None, temperature=temperature)
             return final.content

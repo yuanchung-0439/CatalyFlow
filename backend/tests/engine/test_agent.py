@@ -142,3 +142,28 @@ async def test_ollama_unreachable_inside_subagent_fails_the_run():
     segment, _ = team_segment(chat)
     result = await run_segment(segment, "問", Events())
     assert (result.failed_block, result.error) == ("sup", message)
+
+
+async def test_subagent_called_twice_keeps_every_tool_call():
+    """下屬被找兩次時，它每一輪的工具呼叫都要各自留下紀錄，不能互相覆蓋。"""
+    from catalyflow.runner.events import CallEvent
+    from tests.specs import team_spec
+
+    data = team_spec(gate=False)
+    data["blocks"].append(block("calc", "tool", tool_kind="calculator"))
+    data["links"].append(link("calc", "res", target_port="tools"))
+    chat = FakeChat(
+        tool_reply(("agent_1", {"task": "算 1+1"})),
+        tool_reply(("calculator", {"expression": "1+1"})), "2",
+        tool_reply(("agent_1", {"task": "算 2+2"})),
+        tool_reply(("calculator", {"expression": "2+2"})), "4",
+        "兩題分別是 2 和 4",
+    )
+    [segment] = plan_flow(spec_of(data), context(chat))
+    sup = next(b for b in segment.spec.blocks if b.id == "sup")
+    events = Events()
+    await run_agent(sup, "幫我算兩題", segment, events)
+    done = [(e.caller, e.callee, e.seq) for e in events
+            if isinstance(e, CallEvent) and e.status == "done"]
+    assert [c for c in done if c[0] == "res"] == [("res", "calc", 1), ("res", "calc", 2)]
+    assert [c for c in done if c[0] == "sup"] == [("sup", "res", 1), ("sup", "res", 2)]

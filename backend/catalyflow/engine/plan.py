@@ -1,7 +1,7 @@
 """把流程切成段落樹：文件解析之後切段，人工審核與安全檢查前後切段。"""
 
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from catalyflow.engine.context import EngineContext
 from catalyflow.flowspec.model import BlockType, FlowSpec, ValidationIssue
@@ -37,6 +37,8 @@ class PlannedSegment:
     output_blocks: list[str]
     spec: FlowSpec
     ctx: EngineContext
+    # 每個 Agent 在這一段已用掉的呼叫序號；下屬被找好幾次時序號接著編，紀錄才不會互相覆蓋
+    call_seq: dict[str, int] = field(default_factory=dict)
 
 
 def topological_order(spec: FlowSpec) -> list[str]:
