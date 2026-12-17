@@ -299,3 +299,23 @@ async def test_events_stream_ends_for_every_stopping_status(client, db, status):
     events = [json.loads(line[6:]) for line in response.text.splitlines()
               if line.startswith("data: ")]
     assert events[-1]["type"] == "run_end" and events[-1]["status"] == status
+
+
+async def test_run_detail_lists_calls(client, queue, db):
+    from catalyflow.runner.events import CallEvent
+
+    flow_id = await create_flow(client, text_spec())
+    response = await client.post(f"/api/flows/{flow_id}/runs", json={"text": "你好"})
+    run_id = uuid.UUID(response.json()["run_ids"][0])
+    events = [CallEvent("ag", "calc", 1, "running", task="1+1"),
+              CallEvent("ag", "calc", 2, "running", task="2+1"),
+              CallEvent("ag", "calc", 1, "done", result="2", elapsed_ms=3)]
+    async with db() as session:
+        for event in events:
+            await persist.record_call(session, run_id, event)
+        await session.commit()
+    detail = (await client.get(f"/api/runs/{run_id}")).json()
+    assert [(c["caller"], c["callee"], c["seq"], c["task_preview"]) for c in detail["calls"]] == [
+        ("ag", "calc", 1, "1+1"), ("ag", "calc", 2, "2+1")]
+    assert detail["calls"][0]["result_preview"] == "2" and detail["calls"][0]["status"] == "done"
+    assert detail["calls"][1]["status"] == "running"

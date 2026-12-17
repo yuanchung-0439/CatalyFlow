@@ -49,4 +49,4 @@ class Events(list):
         self.append(event)
 
     def pairs(self):
-        return [(e.block_id, e.status.value) for e in self]
+        return [(e.block_id, e.status.value) for e in self if hasattr(e, "block_id")]

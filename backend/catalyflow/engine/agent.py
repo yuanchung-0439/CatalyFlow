@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any
 from catalyflow.engine.constants import DEFAULT_TEMPERATURE
 from catalyflow.engine.tools import CALCULATOR_TOOL, READ_URL_TOOL, calculate
 from catalyflow.flowspec.model import Block, BlockType
-from catalyflow.runner.events import StepEvent, StepStatus
+from catalyflow.runner.events import CallEvent, StepEvent, StepStatus
 
 if TYPE_CHECKING:
     from catalyflow.engine.plan import PlannedSegment
@@ -39,8 +39,10 @@ def _arguments(raw: dict[str, Any] | str) -> dict[str, Any]:
     return parsed
 
 
-async def _call_tool(name: str, raw: dict[str, Any] | str, seg: "PlannedSegment") -> str:
-    args = _arguments(raw)
+TASK_ARGUMENT = {"calculator": "expression", "read_url": "url"}
+
+
+async def _call_tool(name: str, args: dict[str, Any], seg: "PlannedSegment") -> str:
     if name == "calculator":
         return calculate(str(args.get("expression", "")))
     if name == "read_url":
@@ -77,13 +79,24 @@ async def run_agent(block: Block, text: str, seg: "PlannedSegment", on_event: "O
         for call in reply.tool_calls:
             used += 1
             tool_block = tools.get(call.name)
+            callee = tool_block.id if tool_block is not None else call.name
+            args = _arguments(call.arguments)
+            task = str(args.get(TASK_ARGUMENT.get(call.name, ""), ""))
             started = time.monotonic()
+            await on_event(CallEvent(block.id, callee, used, "running", task=task))
             if tool_block is not None:
                 await on_event(StepEvent(tool_block.id, StepStatus.RUNNING))
-            result = await _call_tool(call.name, call.arguments, seg)
+            try:
+                result = await _call_tool(call.name, args, seg)
+            except Exception as exc:
+                await on_event(CallEvent(block.id, callee, used, "failed", error=str(exc)))
+                raise
+            elapsed = int((time.monotonic() - started) * 1000)
             if tool_block is not None:
-                elapsed = int((time.monotonic() - started) * 1000)
                 await on_event(
                     StepEvent(tool_block.id, StepStatus.DONE, output=result, elapsed_ms=elapsed)
                 )
+            await on_event(
+                CallEvent(block.id, callee, used, "done", result=result, elapsed_ms=elapsed)
+            )
             messages.append({"role": "tool", "tool_name": call.name, "content": result})

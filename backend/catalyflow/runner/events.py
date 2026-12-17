@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 from enum import StrEnum
+from typing import Literal
 
 
 class StepStatus(StrEnum):
@@ -23,5 +24,19 @@ class StepEvent:
     block_id: str
     status: StepStatus
     output: str | None = None
+    error: str | None = None
+    elapsed_ms: int | None = None
+
+
+@dataclass
+class CallEvent:
+    """Agent 使用一次工具（或委派一位下屬）；seq 在同一次執行、同一個 caller 內從 1 起算。"""
+
+    caller: str
+    callee: str
+    seq: int
+    status: Literal["running", "done", "failed", "limit"]
+    task: str | None = None
+    result: str | None = None
     error: str | None = None
     elapsed_ms: int | None = None

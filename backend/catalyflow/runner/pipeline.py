@@ -21,7 +21,7 @@ from catalyflow.flowspec.model import Block, BlockType, FlowSpec
 from catalyflow.ollama import list_models, with_default_tag
 from catalyflow.runner import boundaries, persist, rawstore
 from catalyflow.runner.boundaries import Upstream
-from catalyflow.runner.events import StepEvent, StepStatus
+from catalyflow.runner.events import CallEvent, StepEvent, StepStatus
 from catalyflow.safety.guard import GUARD_MODEL
 
 logger = logging.getLogger(__name__)
@@ -236,11 +236,14 @@ async def _drive(
     sessions = session_factory()
     seen: dict[str, str] = {}  # 這次執行各積木的完整輸出，只留在記憶體，供信心評分取得原文
 
-    async def on_event(event: StepEvent) -> None:
-        if event.status == StepStatus.DONE and event.output is not None:
-            seen[event.block_id] = event.output
+    async def on_event(event: StepEvent | CallEvent) -> None:
         async with sessions() as session:
-            message = await persist.record_step(session, run_id, event)
+            if isinstance(event, CallEvent):
+                message: dict[str, Any] = await persist.record_call(session, run_id, event)
+            else:
+                if event.status == StepStatus.DONE and event.output is not None:
+                    seen[event.block_id] = event.output
+                message = await persist.record_step(session, run_id, event)
             await session.commit()
         await _publish_safely(publish, run_id, message)
 

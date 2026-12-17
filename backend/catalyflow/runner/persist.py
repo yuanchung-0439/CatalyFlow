@@ -13,11 +13,12 @@ from catalyflow.db.models import (
     Comparison,
     ComparisonItem,
     Run,
+    RunCall,
     RunOutput,
     RunStep,
     utcnow,
 )
-from catalyflow.runner.events import FINISHED_STEPS, StepEvent, StepStatus
+from catalyflow.runner.events import FINISHED_STEPS, CallEvent, StepEvent, StepStatus
 from catalyflow.safety.pii import mask_optional, mask_pii
 
 PREVIEW_LIMIT = 2000
@@ -81,6 +82,38 @@ async def record_step(
         "output_preview": step.output_preview,
         "error": step.error,
         "elapsed_ms": step.elapsed_ms,
+    }
+
+
+async def record_call(
+    session: AsyncSession, run_id: uuid.UUID, event: CallEvent
+) -> dict[str, Any]:
+    call = await session.scalar(select(RunCall).where(
+        RunCall.run_id == run_id, RunCall.caller_block == event.caller, RunCall.seq == event.seq
+    ))
+    if call is None:
+        call = RunCall(run_id=run_id, caller_block=event.caller, seq=event.seq)
+        session.add(call)
+    call.callee_block, call.status = event.callee, event.status
+    if event.task is not None:
+        call.task_preview = preview(mask_pii(event.task))
+    if event.result is not None:
+        call.result_preview = preview(mask_pii(event.result))
+    if event.error is not None:
+        call.error = mask_pii(event.error)
+    if event.elapsed_ms is not None:
+        call.elapsed_ms = event.elapsed_ms
+    await session.flush()
+    return {
+        "type": "call",
+        "caller": call.caller_block,
+        "callee": call.callee_block,
+        "seq": call.seq,
+        "status": call.status,
+        "task_preview": call.task_preview,
+        "result_preview": call.result_preview,
+        "error": call.error,
+        "elapsed_ms": call.elapsed_ms,
     }
 
 

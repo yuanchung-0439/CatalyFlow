@@ -18,7 +18,7 @@ from starlette.datastructures import UploadFile
 
 from catalyflow.api.flows import require_flow, require_version
 from catalyflow.config import get_settings
-from catalyflow.db.models import Batch, Flow, FlowVersion, Run, RunOutput, RunStep
+from catalyflow.db.models import Batch, Flow, FlowVersion, Run, RunCall, RunOutput, RunStep
 from catalyflow.db.session import get_session, session_factory
 from catalyflow.flowspec.blocks import START_TYPES
 from catalyflow.flowspec.model import FlowSpec
@@ -69,10 +69,22 @@ class RunSummary(BaseModel):
     finished_at: datetime | None
 
 
+class RunCallOut(BaseModel):
+    caller: str
+    callee: str
+    seq: int
+    status: str
+    task_preview: str | None
+    result_preview: str | None
+    error: str | None
+    elapsed_ms: int | None
+
+
 class RunDetail(RunSummary):
     spec: dict[str, Any]
     steps: list[StepOut]
     outputs: list[OutputOut]
+    calls: list[RunCallOut]
 
 
 def input_name(run: Run) -> str:
@@ -260,11 +272,20 @@ async def load_detail(session: AsyncSession, run_id: uuid.UUID) -> RunDetail:
     run, flow, version = row
     steps = await session.scalars(select(RunStep).where(RunStep.run_id == run_id))
     outputs = await session.scalars(select(RunOutput).where(RunOutput.run_id == run_id))
+    calls = await session.scalars(
+        select(RunCall).where(RunCall.run_id == run_id).order_by(RunCall.created_at, RunCall.seq)
+    )
     return RunDetail(
         **summary(run, flow, version).model_dump(),
         spec=version.spec,
         steps=[StepOut.model_validate(s, from_attributes=True) for s in steps],
         outputs=[OutputOut.model_validate(o, from_attributes=True) for o in outputs],
+        calls=[
+            RunCallOut(caller=c.caller_block, callee=c.callee_block, seq=c.seq, status=c.status,
+                       task_preview=c.task_preview, result_preview=c.result_preview,
+                       error=c.error, elapsed_ms=c.elapsed_ms)
+            for c in calls
+        ],
     )
 
 

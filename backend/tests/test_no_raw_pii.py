@@ -1,6 +1,7 @@
 """個資原文不得寫進資料庫（設計文件 9.4）。"""
 
 import hashlib
+import json
 import os
 import uuid
 
@@ -198,3 +199,35 @@ async def test_migration_masks_legacy_upload_filenames(client, db):
         run = await session.get(Run, run_id)
     assert run.input_ref == str(legacy.with_name("王小明 [手機號碼_1].pdf"))
     assert os.path.isfile(run.input_ref) and not legacy.exists()
+
+
+class CallingRunner(FakeRunner):
+    """模擬 Agent 把含個資的任務交給工具。"""
+
+    async def __call__(self, seg, input_value, on_event, execute=None):
+        from catalyflow.runner.events import CallEvent
+
+        await on_event(CallEvent("ag", "calc", 1, "running", task="身分證 A123456789"))
+        await on_event(CallEvent("ag", "calc", 1, "done", task="身分證 A123456789",
+                                 result="電話 0912345678", elapsed_ms=7))
+        return await super().__call__(seg, input_value, on_event)
+
+
+async def test_pipeline_persists_calls_masked(client, queue, db):
+    from catalyflow.db.models import RunCall
+    from tests.specs import text_spec
+
+    flow = (await client.post("/api/flows", json={"name": "f", "spec": text_spec()})).json()
+    response = await client.post(f"/api/flows/{flow['id']}/runs", json={"text": "你好"})
+    run_id = uuid.UUID(response.json()["run_ids"][0])
+    published = Published()
+    await execute_run(run_id, runner=CallingRunner(), publish=published)
+    async with db() as session:
+        assert await find_raw_pii(session, NEEDLES) == []
+        [call] = (await session.scalars(select(RunCall))).all()
+    summary = (call.caller_block, call.callee_block, call.seq, call.status)
+    assert summary == ("ag", "calc", 1, "done")
+    assert "[身分證字號_1]" in call.task_preview and call.elapsed_ms == 7
+    sent = [m for m in published if m.get("type") == "call"]
+    assert [m["status"] for m in sent] == ["running", "done"]
+    assert not any("A123456789" in json.dumps(m, ensure_ascii=False) for m in sent)

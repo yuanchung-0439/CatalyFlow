@@ -10,11 +10,11 @@ from catalyflow.engine.blocks import execute_block
 from catalyflow.engine.ollama_api import OllamaUnavailable
 from catalyflow.engine.plan import PlannedSegment, topological_order
 from catalyflow.flowspec.model import BlockType
-from catalyflow.runner.events import StepEvent, StepStatus
+from catalyflow.runner.events import CallEvent, StepEvent, StepStatus
 
 logger = logging.getLogger(__name__)
 
-OnEvent = Callable[[StepEvent], Awaitable[None]]
+OnEvent = Callable[[StepEvent | CallEvent], Awaitable[None]]
 
 
 @dataclass
@@ -51,11 +51,13 @@ async def run_segment(seg: PlannedSegment, input_value: str, on_event: OnEvent) 
     received: dict[str, str] = {}
     result = SegmentResult()
 
-    async def report(event: StepEvent) -> None:
+    async def report(event: StepEvent | CallEvent) -> None:
         try:
             await on_event(event)
         except Exception as exc:
-            raise StepEventError(event.block_id) from exc
+            raise StepEventError(
+                event.block_id if isinstance(event, StepEvent) else event.caller
+            ) from exc
 
     for block_id in topological_order(spec):
         if block_id not in members or block_id in tool_blocks:

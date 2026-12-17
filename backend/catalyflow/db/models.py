@@ -122,6 +122,23 @@ class RunStep(Base):
     elapsed_ms: Mapped[int | None] = mapped_column(Integer)
 
 
+class RunCall(Base):
+    __tablename__ = "run_calls"
+    __table_args__ = (UniqueConstraint("run_id", "caller_block", "seq"),)
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    run_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("runs.id"), index=True)
+    caller_block: Mapped[str] = mapped_column(String(100))
+    callee_block: Mapped[str] = mapped_column(String(100))
+    seq: Mapped[int] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String(20))
+    task_preview: Mapped[str | None] = mapped_column(Text)
+    result_preview: Mapped[str | None] = mapped_column(Text)
+    error: Mapped[str | None] = mapped_column(Text)
+    elapsed_ms: Mapped[int | None] = mapped_column(Integer)
+    created_at: Mapped[datetime] = timestamp()
+
+
 class RunOutput(Base):
     __tablename__ = "run_outputs"
 
