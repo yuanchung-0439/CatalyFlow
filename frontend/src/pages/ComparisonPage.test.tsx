@@ -27,7 +27,7 @@ const comparison: ComparisonDetail = {
     { case: example, a: passed, b: passed, regression: false },
     { case: { ...example, id: "case-2", input_file: "退步合約.pdf", position: 2 }, a: passed, b: failed, regression: true },
   ],
-  progress: { scored: 4, total: 4 },
+  progress: { finished: 4, scored: 4, total: 4 },
 };
 
 const flow = { id: "flow-1", name: "合約分類", version: 3, live_version: 1, created_at: created, updated_at: created };
@@ -123,20 +123,21 @@ describe("版本比較結果", () => {
 
   it("進行中顯示進度，每三秒查詢，完成後停止", async () => {
     vi.useFakeTimers();
-    const { state, fetch } = setup(undefined, { ...comparison, status: "running", summary: null, progress: { scored: 1, total: 4 } });
+    const { state, fetch } = setup(undefined, { ...comparison, status: "running", summary: null, progress: { finished: 3, scored: 1, total: 4 } });
     await act(async () => {});
 
     const progress = screen.getByRole("progressbar", { name: "比較進度" });
-    expect(progress).toHaveAttribute("value", "1");
-    expect(progress).toHaveAttribute("max", "4");
+    expect(progress).toHaveAttribute("value", "4");
+    expect(progress).toHaveAttribute("max", "8");
+    expect(screen.getByText("已執行 3/4，已評分 1/4")).toBeInTheDocument();
     const requests = () => fetch.mock.calls.filter(([url]) => url === "/api/comparisons/comparison-1").length;
     expect(requests()).toBe(1);
-    state.comparison = { ...state.comparison, progress: { scored: 2, total: 4 } };
+    state.comparison = { ...state.comparison, progress: { finished: 4, scored: 2, total: 4 } };
     await act(() => vi.advanceTimersByTimeAsync(2999));
     expect(requests()).toBe(1);
     await act(() => vi.advanceTimersByTimeAsync(1));
     expect(requests()).toBe(2);
-    expect(progress).toHaveAttribute("value", "2");
+    expect(progress).toHaveAttribute("value", "6");
     state.comparison = comparison;
     await act(() => vi.advanceTimersByTimeAsync(3000));
     expect(requests()).toBe(3);

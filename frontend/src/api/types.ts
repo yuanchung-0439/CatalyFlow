@@ -271,7 +271,7 @@ export interface ComparisonRow {
 
 export interface ComparisonDetail extends Comparison {
   items: ComparisonRow[];
-  progress: { scored: number; total: number };
+  progress: { finished: number; scored: number; total: number };
 }
 
 /** SSE 事件：先送 snapshot，之後是步驟事件，最後是 run_end。 */

@@ -180,9 +180,13 @@ function ComparisonResults({ id }: { id: string }) {
           <section className="panel panel-pad" aria-labelledby="comparison-progress-title">
             <div className="panel-heading">
               <h2 id="comparison-progress-title">比較進行中</h2>
-              <span className="muted">{comparison.progress.scored}/{comparison.progress.total}</span>
+              <span className="muted">
+                已執行 {comparison.progress.finished}/{comparison.progress.total}，已評分 {comparison.progress.scored}/{comparison.progress.total}
+              </span>
             </div>
-            <progress className="comparison-progress" aria-label="比較進度" value={comparison.progress.scored} max={comparison.progress.total} />
+            {/* 評分排在所有執行之後，進度條同時計入執行與評分，才不會長時間停在 0 */}
+            <progress className="comparison-progress" aria-label="比較進度"
+              value={comparison.progress.finished + comparison.progress.scored} max={comparison.progress.total * 2} />
           </section>
         )}
         {comparison && !running && !summary && (
