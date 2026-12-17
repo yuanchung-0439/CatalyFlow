@@ -95,7 +95,7 @@ async def test_comparison_scores_and_flags_regressions(client, db, queue, monkey
     detail_url = f"/api/comparisons/{comparison_id}"
     pending = (await client.get(detail_url)).json()
     assert pending["status"] == "running" and pending["summary"] is None
-    assert pending["progress"] == {"scored": 0, "total": 6}
+    assert pending["progress"] == {"finished": 0, "scored": 0, "total": 6}
     assert len(queue.jobs) == 6
 
     def run_case(version, text):
@@ -106,11 +106,14 @@ async def test_comparison_scores_and_flags_regressions(client, db, queue, monkey
         return text
 
     await execute_comparison_runs(db, queue, monkeypatch, run_case)
+    # 評分工作排在所有執行之後；這段期間進度要看得出執行已經完成
+    executed = (await client.get(detail_url)).json()
+    assert executed["progress"] == {"finished": 6, "scored": 2, "total": 6}  # 預期答案空白的 2 筆不必等評分
     await score_jobs(queue)
     detail = (await client.get(detail_url)).json()
     assert detail["status"] == "done" and detail["finished_at"]
     assert detail["output_block_id"] == "out"
-    assert detail["progress"] == {"scored": 6, "total": 6}
+    assert detail["progress"] == {"finished": 6, "scored": 6, "total": 6}
     summary = detail["summary"]
     for side, accuracy, passed in [("a", 1, 2), ("b", 0.5, 1)]:
         assert summary[side]["accuracy"] == accuracy
@@ -236,7 +239,7 @@ async def test_comparison_settles_unqueued_runs_after_queue_failure(client, db, 
     [comparison] = (await client.get(f"/api/flows/{flow_id}/comparisons")).json()
     detail_url = f"/api/comparisons/{comparison['id']}"
     detail = (await client.get(detail_url)).json()
-    assert detail["progress"] == {"scored": 1, "total": 2}
+    assert detail["progress"] == {"finished": 1, "scored": 1, "total": 2}
     [row] = detail["items"]
     assert row["b"]["status"] == "failed" and row["b"]["passed"] is False
     assert await rawstore.get_input(uuid.UUID(row["b"]["run_id"])) is None

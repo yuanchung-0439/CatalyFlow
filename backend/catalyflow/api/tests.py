@@ -298,8 +298,10 @@ async def get_comparison(comparison_id: uuid.UUID, session: Session) -> Comparis
         raise HTTPException(404, "找不到這筆版本比較，請回到比較列表重新選擇。")
     comparison = rows[0][0]
     by_case: dict[uuid.UUID, tuple[TestCase, dict[int, ComparisonSide]]] = {}
-    scored = 0
+    scored = finished = 0
     for _, case, item, run, output in rows:
+        if run.status not in ("queued", "running"):
+            finished += 1
         _, sides = by_case.setdefault(case.id, (case, {}))
         assessment = compare.assessment(item, run.status, has_expected=case.expected is not None)
         sides[item.version] = ComparisonSide(
@@ -316,5 +318,5 @@ async def get_comparison(comparison_id: uuid.UUID, session: Session) -> Comparis
                                    a=a, b=b, regression=compare.is_regression(a.passed, b.passed)))
     return ComparisonDetail(
         **ComparisonOut.model_validate(comparison, from_attributes=True).model_dump(),
-        items=items, progress={"scored": scored, "total": len(rows)},
+        items=items, progress={"finished": finished, "scored": scored, "total": len(rows)},
     )
