@@ -59,8 +59,7 @@ a { color: var(--catalyst); }
 .rail-foot { margin-top: auto; font-size: 13px; padding: 12px 10px; border-top: 1px solid #2D374B; }
 .rail-foot .ok { display: flex; align-items: center; gap: 8px; color: #fff; }
 .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex: none; }
-.rail-foot ul { list-style: none; margin: 8px 0 0; padding: 0; color: #9AA5BA; }
-.rail-foot li { display: flex; justify-content: space-between; }
+.rail-foot .rail-host { margin-top: 8px; overflow-wrap: anywhere; }
 
 main { min-width: 0; }
 .page { padding: 32px 40px 56px; max-width: 1240px; }

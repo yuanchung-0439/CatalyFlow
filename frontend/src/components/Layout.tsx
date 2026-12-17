@@ -5,7 +5,7 @@ import type { Approval, OllamaStatus } from "../api/types";
 import { guardLeave } from "../unsaved";
 import { NotificationBell } from "./NotificationBell";
 
-function OllamaFoot() {
+export function OllamaFoot() {
   const [status, setStatus] = useState<OllamaStatus | null>(null);
   const [failed, setFailed] = useState(false);
 
@@ -53,7 +53,8 @@ function OllamaFoot() {
   return (
     <div className="rail-foot">
       <div className="ok"><span className="dot" style={{ background: "#3DD6A8" }} />Ollama 已連線</div>
-      <ul><li><span>{host}</span><span>{status.version}</span></li></ul>
+      <p className="rail-host">{host}</p>
+      {status.version && <p>版本 {status.version}</p>}
     </div>
   );
 }
