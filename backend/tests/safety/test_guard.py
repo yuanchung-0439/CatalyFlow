@@ -162,3 +162,26 @@ async def test_block_stands_when_narrowing_the_excerpt_fails():
 
     verdict = await check_injection("甲" * 900 + MARKER, classify=flaky)
     assert verdict.allowed is False and verdict.excerpt
+
+
+async def test_ollama_classify_reports_a_timeout_as_a_slow_model(monkeypatch):
+    monkeypatch.setenv("CATALYFLOW_OLLAMA_TIMEOUT_SECONDS", "7")
+    get_settings.cache_clear()
+    seen = {}
+
+    def handler(request):
+        seen["timeout"] = request.extensions["timeout"]
+        raise httpx.ReadTimeout("slow")
+
+    try:
+        async with ollama_client(handler) as client:
+            with pytest.raises(GuardUnavailable) as raised:
+                await ollama_classify("x", client=client)
+        message = str(raised.value)
+        assert f"Ollama 在 7 秒內沒有回應 {GUARD_MODEL}" in message
+        assert "載入模型" in message and "無法連線" not in message
+        assert "請稍後重新執行" in message
+        async with guard.default_client() as client:
+            assert client.timeout.read == 7
+    finally:
+        get_settings.cache_clear()

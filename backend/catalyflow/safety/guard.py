@@ -61,6 +61,10 @@ def chunks(text: str, size: int = CHUNK_CHARS, overlap: int = OVERLAP_CHARS) -> 
     return [p for p in parts if p]
 
 
+def default_client() -> httpx.AsyncClient:
+    return httpx.AsyncClient(timeout=get_settings().ollama_timeout_seconds)
+
+
 async def ollama_classify(text: str, client: httpx.AsyncClient | None = None) -> bool:
     """請安全模型判斷這段文字是否為提示注入。"""
     url = get_settings().ollama_url.rstrip("/")
@@ -70,14 +74,20 @@ async def ollama_classify(text: str, client: httpx.AsyncClient | None = None) ->
         "stream": False,
         "options": {"temperature": 0, "num_predict": 4, "num_ctx": 8192},
     }
-    context = nullcontext(client) if client is not None else httpx.AsyncClient(timeout=120)
+    context = nullcontext(client) if client is not None else default_client()
     try:
         async with context as active:
             response = await active.post(f"{url}/api/generate", json=body)
+    except httpx.TimeoutException as exc:
+        seconds = get_settings().ollama_timeout_seconds
+        raise GuardUnavailable(
+            f"Ollama 在 {seconds} 秒內沒有回應 {GUARD_MODEL}，可能正在載入模型或電腦負載過高，"
+            "請稍後重新執行"
+        ) from exc
     except httpx.HTTPError as exc:
-        raise GuardUnavailable(f"無法連線到 Ollama（{url}）") from exc
+        raise GuardUnavailable(f"無法連線到 Ollama（{url}），請確認 Ollama 正在執行") from exc
     if response.status_code == 404:
-        raise GuardUnavailable(f"模型 {GUARD_MODEL} 尚未下載")
+        raise GuardUnavailable(f"模型 {GUARD_MODEL} 尚未下載，請執行 ollama pull {GUARD_MODEL}")
     if response.status_code != 200:
         raise GuardUnavailable(f"Ollama 回應錯誤（HTTP {response.status_code}）")
     try:

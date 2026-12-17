@@ -7,6 +7,7 @@ x-backend: &backend
     CATALYFLOW_DATABASE_URL: postgresql+asyncpg://catalyflow:catalyflow@db:5432/catalyflow
     CATALYFLOW_REDIS_URL: redis://redis:6379/0
     CATALYFLOW_OLLAMA_URL: ${CATALYFLOW_OLLAMA_URL:-http://host.docker.internal:11434}
+    CATALYFLOW_OLLAMA_TIMEOUT_SECONDS: ${CATALYFLOW_OLLAMA_TIMEOUT_SECONDS:-300}
     CATALYFLOW_DATA_DIR: /data
     CATALYFLOW_TEMPLATES_DIR: /templates
     HF_HOME: /data/models

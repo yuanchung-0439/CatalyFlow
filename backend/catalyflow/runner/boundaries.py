@@ -13,7 +13,7 @@ from catalyflow.flowspec.model import Block, BlockType
 from catalyflow.runner import confidence, persist, rawstore
 from catalyflow.runner.persist import TERMINAL_RUNS
 from catalyflow.safety import guard
-from catalyflow.safety.guard import GUARD_MODEL, GuardUnavailable
+from catalyflow.safety.guard import GuardUnavailable
 from catalyflow.safety.pii import mask_pii, mask_with_originals
 
 
@@ -101,7 +101,7 @@ async def _check(
     except GuardUnavailable as exc:
         return BoundaryOutcome(
             "fail",
-            reason=f"安全檢查無法執行：{exc}。請確認 Ollama 正在執行，並已下載 {GUARD_MODEL}。",
+            reason=f"安全檢查無法執行：{exc}。",
         )
     if verdict.allowed:
         return None

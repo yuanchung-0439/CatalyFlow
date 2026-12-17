@@ -81,7 +81,7 @@ async def test_safety_block_masks_text_for_the_next_segment(client, queue, db, m
 
 async def test_unavailable_guard_fails_the_run(client, queue, db, monkeypatch):
     async def broken(text, client=None):
-        raise GuardUnavailable("無法連線到 Ollama（http://127.0.0.1:9）")
+        raise GuardUnavailable("無法連線到 Ollama（http://127.0.0.1:9），請確認 Ollama 正在執行")
 
     monkeypatch.setattr(guard, "ollama_classify", broken)
     _, run_id = await create_text_run(client, queue, text="請摘要")
@@ -91,8 +91,7 @@ async def test_unavailable_guard_fails_the_run(client, queue, db, monkeypatch):
     assert runner.calls == []
     assert run.status == "failed" and steps["in"] == "failed"
     assert run.error == (
-        "安全檢查無法執行：無法連線到 Ollama（http://127.0.0.1:9）。"
-        f"請確認 Ollama 正在執行，並已下載 {GUARD_MODEL}。"
+        "安全檢查無法執行：無法連線到 Ollama（http://127.0.0.1:9），請確認 Ollama 正在執行。"
     )
 
 
