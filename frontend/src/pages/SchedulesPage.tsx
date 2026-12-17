@@ -59,11 +59,13 @@ function ScheduleRuns({ runs }: { runs: Run[] }) {
   );
 }
 
+const REFRESH_MS = 10_000;
+
 export function SchedulesPage() {
   const [schedules, setSchedules] = useState<Schedule[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [busy, setBusy] = useState<string | null>(null);
+  const [busy, setBusy] = useState<ReadonlySet<string>>(() => new Set());
   const [inbox, setInbox] = useState<Inbox | null>(null);
   const [params, setParams] = useSearchParams();
   const upload = useRef<HTMLInputElement>(null);
@@ -79,7 +81,20 @@ export function SchedulesPage() {
   );
   useEffect(() => {
     load();
+    // 停留在頁面時定期更新，才看得到排程觸發、失敗後重試與恢復
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") load();
+    }, REFRESH_MS);
+    return () => window.clearInterval(timer);
   }, [load]);
+
+  const lock = (id: string) => setBusy((ids) => new Set(ids).add(id));
+  const unlock = (id: string) =>
+    setBusy((ids) => {
+      const next = new Set(ids);
+      next.delete(id);
+      return next;
+    });
 
   const selected = schedules?.find((s) => s.flow_id === params.get("flow")) ?? schedules?.[0] ?? null;
   const selectedId = selected?.flow_id;
@@ -96,7 +111,7 @@ export function SchedulesPage() {
   }, [selectedId, selectedKind, schedules]);
 
   async function toggle(schedule: Schedule) {
-    setBusy(schedule.flow_id);
+    lock(schedule.flow_id);
     try {
       const { paused } = schedule.paused
         ? await api.resumeSchedule(schedule.flow_id)
@@ -106,12 +121,12 @@ export function SchedulesPage() {
     } catch (e) {
       setNotice(message(e, "無法變更排程，請再試一次。"));
     } finally {
-      setBusy(null);
+      unlock(schedule.flow_id);
     }
   }
 
   async function runNow(schedule: Schedule) {
-    setBusy(schedule.flow_id);
+    lock(schedule.flow_id);
     try {
       const { run_ids } = await api.runScheduleNow(schedule.flow_id);
       setNotice(
@@ -124,7 +139,7 @@ export function SchedulesPage() {
     } catch (e) {
       setNotice(message(e, "無法立即執行，請再試一次。"));
     } finally {
-      setBusy(null);
+      unlock(schedule.flow_id);
     }
   }
 
@@ -140,7 +155,7 @@ export function SchedulesPage() {
     const schedule = uploadTarget.current;
     const files = Array.from(event.target.files ?? []);
     if (!schedule || !files.length) return;
-    setBusy(schedule.flow_id);
+    lock(schedule.flow_id);
     try {
       await api.uploadInbox(schedule.flow_id, files);
       setNotice(`${schedule.flow_name}的收件匣已加入 ${files.length} 份檔案，下次觸發時處理。`);
@@ -149,7 +164,7 @@ export function SchedulesPage() {
     } catch (e) {
       setNotice(message(e, "檔案沒有上傳，請再試一次。"));
     } finally {
-      setBusy(null);
+      unlock(schedule.flow_id);
     }
   }
 
@@ -196,10 +211,10 @@ export function SchedulesPage() {
                     </td>
                     <td>
                       <div className="actions">
-                        <button className="btn" type="button" disabled={busy === s.flow_id} onClick={() => toggle(s)}>
+                        <button className="btn" type="button" disabled={busy.has(s.flow_id)} onClick={() => toggle(s)}>
                           {s.paused ? "恢復" : "暫停"}
                         </button>
-                        <button className="btn" type="button" disabled={busy === s.flow_id} onClick={() => runNow(s)}>
+                        <button className="btn" type="button" disabled={busy.has(s.flow_id)} onClick={() => runNow(s)}>
                           立即執行一次
                         </button>
                         <Link to={`/schedules?flow=${s.flow_id}`} aria-current={s.flow_id === selected.flow_id ? "true" : undefined}>
@@ -211,7 +226,7 @@ export function SchedulesPage() {
                       {s.kind === "file" ? (
                         <>
                           <span className="muted">待處理 {s.inbox_pending} 份</span>
-                          <button className="btn" type="button" disabled={busy === s.flow_id} onClick={() => chooseFiles(s)}>
+                          <button className="btn" type="button" disabled={busy.has(s.flow_id)} onClick={() => chooseFiles(s)}>
                             上傳到收件匣
                           </button>
                         </>
