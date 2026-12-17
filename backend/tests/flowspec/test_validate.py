@@ -332,3 +332,57 @@ def test_block_not_reachable_from_input():
     found = [(i.block_id, i.code) for i in issues]
     assert found == [("ag2", "unreachable"), ("out2", "unreachable")]
 
+
+
+def team(*extra_links, **sub_settings):
+    settings = {"instructions": "查資料", "model": "breeze2:8b", "label": "查資料",
+                "when_to_use": "需要查資料時", **sub_settings}
+    return spec(
+        [block("in", "input", kind="text"),
+         block("sup", "agent", instructions="主管", model="breeze2:8b", label="主管"),
+         block("res", "agent", **settings),
+         block("kb", "knowledge", knowledge_base_id="k", label="說明書"),
+         block("out", "output")],
+        [link("in", "sup"), link("sup", "out"),
+         link("res", "sup", source_port="as_tool", target_port="tools"),
+         link("kb", "sup", source_port="as_tool", target_port="tools"), *extra_links],
+    )
+
+
+def test_subagents_and_knowledge_tools_are_not_unreachable():
+    assert validate_flow(team()) == []
+
+
+def test_subagent_with_mainline_input_is_rejected():
+    issues = validate_flow(team(link("in", "res")))
+    assert "subagent_has_input" in codes(issues)
+    message = next(i.message for i in issues if i.code == "subagent_has_input")
+    assert message == "「查資料」已經當作工具接到其他 Agent，不能再接主線的輸入。"
+
+
+def test_subagent_output_on_mainline_is_rejected():
+    flow = team()
+    flow.blocks.append(block("o2", "output"))
+    flow.links.append(link("res", "o2"))
+    issues = validate_flow(flow)
+    assert [i.message for i in issues if i.code == "subagent_mainline_output"] == [
+        "「查資料」已經當作工具接到其他 Agent，它的輸出不能再接到主線。"]
+
+
+def test_delegation_cycle_is_rejected():
+    flow = team()
+    flow.blocks.append(block("b", "agent", instructions="b", model="breeze2:8b", label="乙",
+                             when_to_use="需要時"))
+    flow.links += [link("res", "b", source_port="as_tool", target_port="tools"),
+                   link("b", "res", source_port="as_tool", target_port="tools")]
+    issues = validate_flow(flow)
+    assert codes(issues) == ["delegation_cycle"]
+    assert issues[0].message in (
+        "下屬關係繞成一圈（查資料 → 乙 → 查資料），請拿掉其中一條工具連線。",
+        "下屬關係繞成一圈（乙 → 查資料 → 乙），請拿掉其中一條工具連線。")
+
+
+def test_subagent_requires_when_to_use():
+    issues = validate_flow(team(when_to_use=""))
+    assert [i.message for i in issues if i.code == "missing_when_to_use"] == [
+        "「查資料」當作下屬 Agent 時必須填「什麼時候找它」。"]

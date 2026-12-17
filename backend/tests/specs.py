@@ -82,3 +82,24 @@ def parse_then_safety_spec():
                    block("out", "output")],
         "links": [link("in", "dp"), link("dp", "sf"), link("sf", "ag"), link("ag", "out")],
     }
+
+
+def team_spec(gate=True):
+    """主管 Agent 帶兩位下屬（查資料、寫稿）；gate=True 時主管放在人工審核之後。"""
+    blocks = [block("in", "input", kind="text"),
+              block("sup", "agent", instructions="你是主管", model="qwen3:4b-instruct",
+                    label="主管"),
+              block("res", "agent", instructions="查資料", model="breeze2:8b", label="查資料",
+                    when_to_use="需要查資料時"),
+              block("wri", "agent", instructions="寫稿", model="breeze2:8b", label="寫稿",
+                    when_to_use="需要寫成回答時"),
+              block("out", "output")]
+    links = [link("res", "sup", source_port="as_tool", target_port="tools"),
+             link("wri", "sup", source_port="as_tool", target_port="tools"),
+             link("sup", "out")]
+    if gate:
+        blocks.insert(1, block("ap", "approval", mode="always"))
+        links += [link("in", "ap"), link("ap", "sup")]
+    else:
+        links.append(link("in", "sup"))
+    return {"format_version": 1, "blocks": blocks, "links": links}

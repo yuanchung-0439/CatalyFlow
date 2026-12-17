@@ -19,11 +19,12 @@ BLOCKS: dict[BlockType, BlockDef] = {
     BlockType.INPUT: BlockDef(BlockType.INPUT, "輸入", {}, {"out": T}, ["kind"]),
     BlockType.DOC_PARSE: BlockDef(BlockType.DOC_PARSE, "文件解析", {"in": D}, {"out": T}),
     BlockType.AGENT: BlockDef(
-        BlockType.AGENT, "Agent", {"in": T, "tools": X}, {"out": T}, ["instructions", "model"]
+        BlockType.AGENT, "Agent", {"in": T, "tools": X}, {"out": T, "as_tool": X},
+        ["instructions", "model"],
     ),
     BlockType.TOOL: BlockDef(BlockType.TOOL, "工具", {}, {"out": X}, ["tool_kind"]),
     BlockType.KNOWLEDGE: BlockDef(
-        BlockType.KNOWLEDGE, "知識庫", {"in": T}, {"out": T}, ["knowledge_base_id"]
+        BlockType.KNOWLEDGE, "知識庫", {"in": T}, {"out": T, "as_tool": X}, ["knowledge_base_id"]
     ),
     BlockType.CONDITION: BlockDef(
         BlockType.CONDITION, "條件分支", {"in": T}, {"true": T, "false": T}, ["mode", "value"]
@@ -49,6 +50,7 @@ SETTING_LABELS = {
     "threshold": "信心門檻",
     "retries": "重試次數",
     "retry_base_seconds": "重試間隔秒數",
+    "when_to_use": "什麼時候找它",
 }
 
 PORT_TYPE_LABELS = {PortType.TEXT: "文字", PortType.DOCUMENT: "文件", PortType.DATA: "工具"}

@@ -177,16 +177,42 @@ def validate_flow(
         if b.type == BlockType.OUTPUT and b.id not in link_targets:
             add(b.id, "unconnected_output", f"「{block_label(b)}」沒有輸入，請接上上游積木。")
 
+    # 當作工具接到 Agent 的積木由呼叫它的 Agent 執行，不走主線
+    attached = {link.source for link in valid_links if link.target_port == "tools"}
+    for b in spec.blocks:
+        if b.id not in attached or b.type == BlockType.TOOL:
+            continue
+        name = block_label(b)
+        if any(link.target == b.id and link.target_port == "in" for link in valid_links):
+            add(b.id, "subagent_has_input",
+                f"「{name}」已經當作工具接到其他 Agent，不能再接主線的輸入。")
+        if any(link.source == b.id and link.source_port != "as_tool" for link in valid_links):
+            add(b.id, "subagent_mainline_output",
+                f"「{name}」已經當作工具接到其他 Agent，它的輸出不能再接到主線。")
+        if b.type == BlockType.AGENT and not str(b.settings.get("when_to_use") or "").strip():
+            add(b.id, "missing_when_to_use",
+                f"「{name}」當作下屬 Agent 時必須填「什麼時候找它」。")
+
     reached = _reachable({b.id for b in spec.blocks if b.type in START_TYPES}, children)
     for b in spec.blocks:
         needs_input = bool(BLOCKS[b.type].inputs)
         already_reported = b.type == BlockType.OUTPUT and b.id not in link_targets
-        if needs_input and not already_reported and b.id not in reached:
+        if needs_input and not already_reported and b.id not in reached | attached:
             add(
                 b.id,
                 "unreachable",
                 f"「{block_label(b)}」沒有從流程的起點接過來，執行時不會跑到它。請把它接到流程上。",
             )
+
+    delegates: dict[str, list[str]] = defaultdict(list)
+    for link in valid_links:
+        if link.source_port == "as_tool":
+            delegates[link.source].append(link.target)
+    loop = _find_cycle(delegates)
+    if loop:
+        names = " → ".join(block_label(blocks[b]) for b in loop)
+        add(None, "delegation_cycle", f"下屬關係繞成一圈（{names}），請拿掉其中一條工具連線。")
+        return issues
 
     if _has_cycle(blocks, children):
         add(None, "cycle", "流程中有迴圈，請移除讓流程繞回前面積木的連線。")
@@ -213,6 +239,29 @@ def _reachable(starts: set[str], children: dict[str, list[str]]) -> set[str]:
                 seen.add(nxt)
                 stack.append(nxt)
     return seen
+
+
+def _find_cycle(children: dict[str, list[str]]) -> list[str]:
+    """回傳第一個找到的迴圈（頭尾是同一塊積木），沒有就回傳空串列。"""
+    state: dict[str, int] = {}
+    path: list[str] = []
+
+    def visit(node: str) -> list[str]:
+        state[node] = 1
+        path.append(node)
+        for nxt in children.get(node, []):
+            if state.get(nxt) == 1:
+                return path[path.index(nxt):] + [nxt]
+            if state.get(nxt) is None and (found := visit(nxt)):
+                return found
+        state[node] = 2
+        path.pop()
+        return []
+
+    for node in list(children):
+        if state.get(node) is None and (found := visit(node)):
+            return found
+    return []
 
 
 def _has_cycle(blocks: dict[str, Block], children: dict[str, list[str]]) -> bool:

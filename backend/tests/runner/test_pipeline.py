@@ -415,3 +415,39 @@ async def test_paused_gate_waits_and_resume_finishes_the_run(client, queue, db, 
     run, steps, outputs = await run_state(db, run_id)
     assert run.status == "done" and steps["ap"] == "done" and steps["o1"] == "done"
     assert set(outputs) == {"o1", "o2"}
+
+
+async def test_resume_after_approval_runs_supervisor_with_subagents(client, queue, db, monkeypatch):
+    from catalyflow.engine.run import run_segment
+    from tests.engine.fakes import FakeChat, context, tool_reply
+    from tests.specs import team_spec
+
+    async def pause_approvals(run_id, block, text, **context):
+        return BoundaryOutcome("pause") if block.type == "approval" else BoundaryOutcome(
+            "continue", text=text)
+
+    pending = {"count": 1}
+
+    async def pending_approvals(session, run_id):
+        return pending["count"]
+
+    monkeypatch.setattr(boundaries, "handle_boundary", pause_approvals)
+    monkeypatch.setattr(persist, "pending_approvals", pending_approvals)
+    chat = FakeChat(tool_reply(("agent_1", {"task": "查"})), "十種", "共有十種")
+    fake = context(chat)
+
+    async def runner(seg, text, on_event):
+        seg.ctx = fake
+        return await run_segment(seg, text, on_event)
+
+    _, run_id = await create_text_run(client, queue, spec=team_spec())
+    await execute_run(run_id, runner=runner, publish=Published())
+    pending["count"] = 0
+    await resume_run(run_id, "ap", "核准的問題", runner=runner, publish=Published())
+    run, steps, outputs = await run_state(db, run_id)
+    assert run.status == "done", run.error
+    assert steps["sup"] == "done" and steps["res"] == "done" and steps["wri"] == "skipped"
+    assert outputs == {"out": "共有十種"}
+    async with db() as session:
+        rows = (await session.scalars(select(RunStep).where(RunStep.run_id == run_id))).all()
+    assert sorted(s.block_id for s in rows) == ["ap", "in", "out", "res", "sup", "wri"]

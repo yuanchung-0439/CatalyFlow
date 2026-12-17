@@ -57,22 +57,28 @@ def topological_order(spec: FlowSpec) -> list[str]:
     return order
 
 
+def attached_blocks(spec: FlowSpec) -> set[str]:
+    """接到別人「工具」埠的積木：工具、下屬 Agent、當工具用的知識庫。它們由呼叫者執行。"""
+    return {link.source for link in spec.links if link.target_port == "tools"}
+
+
 def split_segments(spec: FlowSpec) -> list[Segment]:
     """依切段點把流程切成段落樹。
 
     每個輸入只能接一條連線，去掉工具連線後流程是一棵樹，所以每塊積木都有唯一的「最近切段點祖先」：
     文件解析在它之後切段，人工審核與安全檢查在它前後切段（閘道本身不屬於任何一段）。
-    工具積木放入每個有連到它的 Agent 所在的段落。
+    當作工具的積木放入每個（遞迴往上）呼叫它的主線 Agent 所在的段落。
     """
     types = {b.id: b.type for b in spec.blocks}
+    attached = attached_blocks(spec)
     parent_of: dict[str, str] = {}
     tool_targets: dict[str, set[str]] = defaultdict(set)
     for link in spec.links:
-        if types[link.source] == BlockType.TOOL:
+        if link.source in attached:
             tool_targets[link.source].add(link.target)
         else:
             parent_of[link.target] = link.source
-    order = [bid for bid in topological_order(spec) if types[bid] != BlockType.TOOL]
+    order = [bid for bid in topological_order(spec) if bid not in attached]
 
     def owner(block_id: str) -> str | None:
         """往上找最近的切段點；這塊積木屬於該切段點開始的那一段。"""
@@ -106,9 +112,17 @@ def split_segments(spec: FlowSpec) -> list[Segment]:
 
     for segment in segments:
         members = set(segment.block_ids)
-        segment.block_ids.extend(sorted(
-            tool for tool, targets in tool_targets.items() if not targets.isdisjoint(members)
-        ))
+        added: list[str] = []
+        while True:  # 下屬的工具、下屬的下屬也要放進來
+            more = sorted(
+                tool for tool, targets in tool_targets.items()
+                if tool not in members and not targets.isdisjoint(members)
+            )
+            if not more:
+                break
+            members.update(more)
+            added += more
+        segment.block_ids.extend(added)
     return segments
 
 
@@ -118,7 +132,8 @@ def plan_flow(spec: FlowSpec, ctx: EngineContext | None = None) -> list[PlannedS
         raise FlowInvalid(issues)
     context = ctx or EngineContext()
     types = {b.id: b.type for b in spec.blocks}
-    upstream = {link.target: link for link in spec.links if types[link.source] != BlockType.TOOL}
+    attached = attached_blocks(spec)
+    upstream = {link.target: link for link in spec.links if link.source not in attached}
     planned = []
     for seg in split_segments(spec):
         passthrough = [

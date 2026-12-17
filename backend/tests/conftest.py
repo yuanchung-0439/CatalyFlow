@@ -80,11 +80,16 @@ def _ollama_available() -> bool:
 
 
 def pytest_collection_modifyitems(config, items):
+    if os.environ.get("CATALYFLOW_LIVE_OLLAMA") != "1":
+        live = pytest.mark.skip(reason="設 CATALYFLOW_LIVE_OLLAMA=1 才用真的模型跑")
+        for item in items:
+            if "live_ollama" in item.keywords:
+                item.add_marker(live)
     if _ollama_available():
         return
     skip = pytest.mark.skip(reason="Ollama 未在執行")
     for item in items:
-        if "ollama" in item.keywords:
+        if "ollama" in item.keywords or "live_ollama" in item.keywords:
             item.add_marker(skip)
 
 

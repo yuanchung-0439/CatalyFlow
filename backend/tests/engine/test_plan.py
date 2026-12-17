@@ -24,3 +24,12 @@ def test_plan_rejects_invalid_flow():
     with pytest.raises(FlowInvalid) as caught:
         plan_flow(spec, context())
     assert "missing_output" in [issue.code for issue in caught.value.issues]
+
+
+def test_subagent_runs_in_the_segment_of_its_supervisor():
+    from tests.specs import team_spec
+
+    segments = plan_flow(spec_of(team_spec()), context())
+    assert segments[0].block_ids == ["in"]
+    assert set(segments[1].block_ids) == {"sup", "out", "res", "wri"}
+    assert segments[1].output_blocks == ["out"]

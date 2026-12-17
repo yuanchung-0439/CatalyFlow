@@ -47,7 +47,10 @@ asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "session"
 asyncio_default_test_loop_scope = "session"
 testpaths = ["tests"]
-markers = ["ollama: 需要本機 Ollama 才能執行的測試"]
+markers = [
+    "ollama: 需要本機 Ollama 才能執行的測試",
+    "live_ollama: 用真的模型跑多 agent 協作，設 CATALYFLOW_LIVE_OLLAMA=1 才執行",
+]
 filterwarnings = [
     "ignore::DeprecationWarning",
     "ignore::PendingDeprecationWarning",
