@@ -122,7 +122,7 @@ h2 { font-size: 17px; font-weight: 700; margin: 0 0 12px; }
 .models { display: grid; gap: 10px; }
 .model { display: flex; align-items: center; gap: 10px; }
 .model b { font-weight: 600; }
-.model span { color: var(--graphite); font-size: 13px; margin-left: auto; }
+.model > span:last-child { color: var(--graphite); font-size: 13px; margin-left: auto; }
 .check { width: 18px; height: 18px; border-radius: 50%; background: #DDF1EB; color: var(--st-done); display: grid; place-items: center; font-size: 12px; flex: none; }
 .side-note { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--hair); font-size: 13px; color: var(--graphite); }
 
