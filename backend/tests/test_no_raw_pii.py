@@ -172,3 +172,29 @@ async def test_migration_masks_existing_test_cases(client, db):
         assert cases[file_set.id].input_file == "[電話_1].txt"
         assert cases[file_set.id].attachment_name == legacy_attachment.name
         assert legacy_attachment.stat().st_mode & 0o777 == 0o600
+
+
+async def test_migration_masks_legacy_upload_filenames(client, db):
+    flow = await client.post("/api/flows", json={"name": "舊流程", "spec": echo_spec()})
+    flow_id = uuid.UUID(flow.json()["id"])
+    run_id = uuid.uuid4()
+    legacy = get_settings().data_dir.resolve() / "uploads" / str(run_id) / "王小明 0912345678.pdf"
+    legacy.parent.mkdir(parents=True)
+    legacy.write_bytes(b"%PDF-1.4 x")
+    async with db() as session:
+        from catalyflow.db.models import FlowVersion
+
+        version_id = (await session.scalars(
+            select(FlowVersion.id).where(FlowVersion.flow_id == flow_id))).one()
+        session.add(Run(id=run_id, flow_version_id=version_id, trigger="manual", status="done",
+                        input_kind="file", input_ref=str(legacy)))
+        await session.commit()
+    config = Config(os.path.join(os.path.dirname(os.path.dirname(__file__)), "alembic.ini"))
+    config.attributes["database_url"] = get_settings().sync_database_url
+    command.downgrade(config, "0009")
+    command.upgrade(config, "head")
+    async with db() as session:
+        assert await find_raw_pii(session, ["0912345678"]) == []
+        run = await session.get(Run, run_id)
+    assert run.input_ref == str(legacy.with_name("王小明 [手機號碼_1].pdf"))
+    assert os.path.isfile(run.input_ref) and not legacy.exists()
