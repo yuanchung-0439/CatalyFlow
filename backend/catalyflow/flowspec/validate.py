@@ -159,7 +159,7 @@ def validate_flow(
         children[link.source].append(link.target)
         parents[link.target].append(link.source)
 
-    # 除了 Agent 的工具口，每個輸入只能接一條：Langflow 的單值欄位只會保留其中一個來源
+    # 除了 Agent 的工具口，每個輸入只能接一條：引擎每個輸入只讀一個來源
     sources: dict[tuple[str, str], int] = defaultdict(int)
     for link in valid_links:
         sources[(link.target, link.target_port)] += 1

@@ -73,14 +73,6 @@ export interface FlowDetail {
   live_version: number | null;
 }
 
-/** 同一個流程在 CatalyFlow 與編譯後 Langflow 的規模比較（由後端實際編譯算出）。 */
-export interface FlowStats {
-  blocks: number;
-  components: number;
-  links: number;
-  segments: number;
-}
-
 export interface FlowVersion {
   id: string;
   number: number;

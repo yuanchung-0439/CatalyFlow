@@ -77,7 +77,6 @@ export function BlockNode({ data, selected }: NodeProps<BlockNodeType>) {
   if (step?.status === "awaiting_approval") classes.push("st-review");
   if (step?.status === "rejected") classes.push("st-return");
   if (step?.status === "blocked") classes.push("st-block");
-  const components = def.components(data.settings);
 
   return (
     <div className={classes.join(" ")}>
@@ -88,7 +87,7 @@ export function BlockNode({ data, selected }: NodeProps<BlockNodeType>) {
       </header>
       <div className="sub">{subtitle(data.blockType, data.settings)}</div>
       <div className="foot">
-        <span className="expands">{note ?? `${components} 個元件`}</span>
+        {note ? <span className="expands">{note}</span> : <span />}
         {step ? (
           <StatusBadge
             status={step.status}

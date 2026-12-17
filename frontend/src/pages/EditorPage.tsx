@@ -246,11 +246,6 @@ function Editor({ flowId }: { flowId: string }) {
     setPromoting(true);
   }
 
-  function exportFlow() {
-    if (dirty) return notify("請先儲存，匯出的是已儲存的版本。");
-    window.location.href = api.exportFlowUrl(flowId, version);
-  }
-
   if (loadError) {
     return (
       <section className="page">
@@ -291,7 +286,6 @@ function Editor({ flowId }: { flowId: string }) {
             </button>
           </div>
           <button className="btn" type="button" onClick={check} disabled={!loaded}>檢查流程</button>
-          <button className="btn" type="button" onClick={exportFlow} disabled={!loaded}>匯出到 Langflow</button>
           <button className="btn" type="button" onClick={save} disabled={!loaded || saving}>
             {saving ? "儲存中…" : "儲存"}
           </button>

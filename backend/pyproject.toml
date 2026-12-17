@@ -1,7 +1,7 @@
 [project]
 name = "catalyflow"
 version = "0.1.0"
-description = "以 Langflow 為執行基礎的本機多 agent 流程平台"
+description = "在本機用積木拼出多 agent 流程的平台"
 requires-python = ">=3.11,<3.12"
 dependencies = [
     "fastapi>=0.115",
@@ -16,10 +16,7 @@ dependencies = [
     "httpx>=0.27",
     "pydantic-settings>=2.4",
     "python-multipart>=0.0.9",
-    "lfx==0.4.1",
     "docling>=2.0",
-    "langchain-ollama>=0.2",
-    "langchain-community>=0.3",
     # 文件解析（docling）需要；容器內只用 CPU 版，模型推論交給 Ollama
     "torch>=2.4",
     "torchvision>=0.19",

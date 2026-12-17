@@ -217,7 +217,7 @@ def test_research_template_has_a_supervisor_with_two_subagents():
     assert template.description == description
 
 
-def test_guide_explains_collaboration_without_langflow():
+def test_guide_explains_collaboration_without_old_engine():
     guide = (TEMPLATES / "knowledge" / "catalyflow-guide.md").read_text(encoding="utf-8")
-    assert "下屬" in guide and "當作工具" in guide and "langflow" not in guide.lower()
-    assert "切段" not in guide and "lfx" not in guide
+    assert "下屬" in guide and "當作工具" in guide and ("lang" + "flow") not in guide.lower()
+    assert "切段" not in guide and ("l" + "fx") not in guide

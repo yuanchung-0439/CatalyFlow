@@ -36,8 +36,6 @@ export interface BlockDef {
   inputs: Record<string, PortType>;
   outputs: Record<string, PortType>;
   portLabels?: Record<string, string>;
-  /** 編譯後展開成幾個 Langflow 元件（與後端 compiler/expand.py 一致）。 */
-  components: (settings: Record<string, unknown>) => number;
   fields: SettingField[];
   defaults: Record<string, unknown>;
 }
@@ -51,7 +49,6 @@ export const BLOCKS: Record<BlockType, BlockDef> = {
     description: "流程起點：一段文字或上傳的檔案。",
     inputs: {},
     outputs: { out: "text" },
-    components: () => 1,
     fields: [
       LABEL_FIELD,
       {
@@ -70,10 +67,9 @@ export const BLOCKS: Record<BlockType, BlockDef> = {
   doc_parse: {
     type: "doc_parse",
     label: "文件解析",
-    description: "把 PDF、Word、圖片轉成文字。之後會自動切段。",
+    description: "把 PDF、Word、圖片轉成文字。解析後會先經過安全檢查。",
     inputs: { in: "document" },
     outputs: { out: "text" },
-    components: () => 3,
     fields: [LABEL_FIELD, { key: "ocr", label: "掃描檔要做文字辨識（OCR）", kind: "checkbox", hint: "掃描的 PDF 或圖片才需要，會比較慢。" }],
     defaults: { ocr: false },
   },
@@ -84,7 +80,6 @@ export const BLOCKS: Record<BlockType, BlockDef> = {
     inputs: { in: "text", tools: "data" },
     outputs: { out: "text", as_tool: "data" },
     portLabels: { in: "內容", tools: "工具", as_tool: "當作工具" },
-    components: () => 2,
     fields: [
       LABEL_FIELD,
       { key: "instructions", label: "指示", kind: "textarea", required: true, hint: "告訴模型它的角色與要做的事。" },
@@ -100,7 +95,6 @@ export const BLOCKS: Record<BlockType, BlockDef> = {
     description: "給 Agent 使用的能力，只能接到 Agent 的工具口。",
     inputs: {},
     outputs: { out: "data" },
-    components: () => 1,
     fields: [
       LABEL_FIELD,
       {
@@ -123,7 +117,6 @@ export const BLOCKS: Record<BlockType, BlockDef> = {
     inputs: { in: "text" },
     outputs: { out: "text", as_tool: "data" },
     portLabels: { as_tool: "當作工具" },
-    components: () => 4,
     fields: [
       LABEL_FIELD,
       { key: "knowledge_base_id", label: "知識庫", kind: "knowledge", required: true },
@@ -139,7 +132,6 @@ export const BLOCKS: Record<BlockType, BlockDef> = {
     inputs: { in: "text" },
     outputs: { true: "text", false: "text" },
     portLabels: { true: "是", false: "否" },
-    components: (s) => (s.mode === "llm_judge" ? 3 : 1),
     fields: [
       LABEL_FIELD,
       {
@@ -164,7 +156,6 @@ export const BLOCKS: Record<BlockType, BlockDef> = {
     description: "符合送審條件時暫停，等人核准、修改或退回後再繼續。",
     inputs: { in: "text" },
     outputs: { out: "text" },
-    components: () => 0,
     fields: [
       LABEL_FIELD,
       {
@@ -198,7 +189,6 @@ export const BLOCKS: Record<BlockType, BlockDef> = {
     description: "在流程中多加一道提示注入檢查，也可以在往下傳之前遮罩個資。",
     inputs: { in: "text" },
     outputs: { out: "text" },
-    components: () => 0,
     fields: [
       LABEL_FIELD,
       { key: "injection", label: "檢查提示注入", kind: "switch", hint: "偵測到疑似提示注入時，攔下執行並記錄原因。" },
@@ -212,7 +202,6 @@ export const BLOCKS: Record<BlockType, BlockDef> = {
     description: "依時間自動執行上線版，輸入是固定文字或收件匣裡的檔案。",
     inputs: {},
     outputs: { out: "text" },
-    components: () => 1,
     fields: [
       LABEL_FIELD,
       { key: "cron", label: "時間", kind: "schedule", required: true },
@@ -253,7 +242,6 @@ export const BLOCKS: Record<BlockType, BlockDef> = {
     description: "流程的結果。",
     inputs: { in: "text" },
     outputs: {},
-    components: () => 1,
     fields: [LABEL_FIELD],
     defaults: {},
   },

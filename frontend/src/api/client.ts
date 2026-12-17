@@ -10,7 +10,6 @@ import type {
   Dashboard,
   FlowDetail,
   FlowSpec,
-  FlowStats,
   FlowSummary,
   FlowVersion,
   Inbox,
@@ -96,7 +95,6 @@ export const api = {
   listVersions: (id: string) => request<FlowVersion[]>(`/flows/${id}/versions`),
   validateFlow: (id: string, spec?: FlowSpec) =>
     request<{ issues: ValidationIssue[] }>(`/flows/${id}/validate`, json("POST", { spec })),
-  flowStats: (id: string) => request<FlowStats>(`/flows/${id}/stats`),
   promotionCheck: (id: string, version: number) =>
     request<PromotionCheck>(`/flows/${id}/versions/${version}/promotion-check`),
   /** forceReason：只有檢查結果是退步時才能附理由強制上線。 */
@@ -105,7 +103,6 @@ export const api = {
       `/flows/${id}/versions/${version}/promote`,
       json("POST", forceReason ? { force_reason: forceReason } : {}),
     ),
-  exportFlowUrl: (id: string, version?: number) => `/api/flows/${id}/export${query({ version })}`,
 
   /** version：要執行的版本（編輯器畫面上的版本）；不指定時用最新版。 */
   startRun: (id: string, input: { text: string } | { files: File[] }, version?: number) =>

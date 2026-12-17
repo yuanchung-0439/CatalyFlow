@@ -7,26 +7,11 @@ import { ScheduleField } from "./ScheduleField";
 import { BLOCKS, type SettingField, blockLabel } from "./blockTypes";
 import type { BlockNode } from "./convert";
 
-const EXPANDS_TO: Record<BlockType, (s: Record<string, unknown>) => string[]> = {
-  input: () => ["Chat Input"],
-  output: () => ["Chat Output"],
-  doc_parse: () => ["Docling 解析", "匯出為 Markdown", "取出純文字"],
-  agent: (s) => [`Ollama 模型（${s.model || "未選"}）`, "Agent（指示與工具）"],
-  tool: (s) => [s.tool_kind === "url_reader" ? "URL 讀取（工具模式）" : "計算機（工具模式）"],
-  knowledge: () => ["Ollama 向量（bge-m3）", "PGVector 檢索", "整理段落", "提示詞範本"],
-  condition: (s) =>
-    s.mode === "llm_judge" ? ["判斷提示詞", "Ollama 模型（qwen3:4b-instruct）", "條件路由"] : ["條件路由"],
-  approval: () => [],
-  safety: () => [],
-  schedule: () => ["Chat Input（排程時由 CatalyFlow 送入輸入）"],
+/** 人工審核與安全檢查的執行方式。 */
+const PAUSES_HERE: Partial<Record<BlockType, string>> = {
+  approval: "信心低於門檻時流程在這裡暫停，核准後才繼續往下執行。",
+  safety: "內容通過檢查後才繼續往下執行。",
 };
-
-/** 不會編譯成 Langflow 元件的積木：由 CatalyFlow 在段落之間處理。 */
-const BETWEEN_SEGMENTS: Partial<Record<BlockType, string>> = {
-  approval: "人工審核不會編譯成 Langflow 元件：流程在這裡切段，核准後才執行下一段。",
-  safety: "安全檢查不會編譯成 Langflow 元件：流程在這裡切段，通過檢查後才執行下一段。",
-};
-
 
 interface Props {
   node: BlockNode;
@@ -174,13 +159,8 @@ export function SettingsPanel({ node, models, knowledgeBases, readOnly = false, 
               onChange={(value) => onChange({ ...settings, [field.key]: value })}
             />
           ))}
-          {BETWEEN_SEGMENTS[node.data.blockType] ? (
-            <div className="expansion"><b>編譯方式</b><p style={{ margin: "4px 0 0" }}>{BETWEEN_SEGMENTS[node.data.blockType]}</p></div>
-          ) : (
-            <div className="expansion">
-              <b>編譯後會展開成</b>
-              <ol>{EXPANDS_TO[node.data.blockType](settings).map((name) => <li key={name}>{name}</li>)}</ol>
-            </div>
+          {PAUSES_HERE[node.data.blockType] && (
+            <div className="expansion"><b>執行方式</b><p style={{ margin: "4px 0 0" }}>{PAUSES_HERE[node.data.blockType]}</p></div>
           )}
           {node.data.blockType === "approval" && <Link to="/approvals">查看待審核</Link>}
           {node.data.blockType === "safety" && <Link to="/audit?kind=security_block">查看安全攔截紀錄</Link>}
