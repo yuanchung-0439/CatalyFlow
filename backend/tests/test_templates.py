@@ -183,3 +183,12 @@ async def test_document_template_takes_both_branches(client, db, queue):
 
 async def _ignore(run_id, message):
     return None
+
+
+def test_guide_describes_every_block_that_exists():
+    from catalyflow.flowspec.blocks import BLOCKS
+
+    guide = (TEMPLATES / "knowledge" / "catalyflow-guide.md").read_text(encoding="utf-8")
+    missing = [block.label for block in BLOCKS.values() if f"- {block.label}：" not in guide]
+    assert missing == []
+    assert "第二階段開放" not in guide
