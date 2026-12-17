@@ -58,7 +58,7 @@ export function BatchPage() {
           <i style={{ width: pct(stats.running), background: "var(--st-run)" }} />
         </span>
       </div>
-      <div className="panel">
+      <div className="panel table-scroll" tabIndex={0} role="region" aria-label="批次文件">
         <table className="table">
           <thead><tr><th>文件</th><th>狀態</th><th className="num">耗時</th><th className="hide-sm">錯誤</th></tr></thead>
           <tbody>
