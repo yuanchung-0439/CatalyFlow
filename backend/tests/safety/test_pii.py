@@ -21,6 +21,8 @@ from catalyflow.safety.pii import PII_LABELS, PII_TOKEN, mask_pii, mask_with_ori
         ("卡號 41111111 11111111", "卡號 [信用卡號_1]"),
         ("卡號 4111 111111 111111", "卡號 [信用卡號_1]"),
         ("卡號 4111-1111 1111-1111", "卡號 [信用卡號_1]"),
+        ("卡號4111111111111111請確認", "卡號[信用卡號_1]請確認"),
+        ("信用卡4111-1111-1111-1111到期", "信用卡[信用卡號_1]到期"),
     ],
 )
 def test_masks_each_kind(text, expected):
@@ -36,6 +38,8 @@ def test_masks_each_kind(text, expected):
         "卡號 4111 1111 1111 1112",
         "訂單編號 20260501123456",
         "第 3 條第 2 項",
+        "序號AB4111111111111111",
+        "4111111111111111X",
     ],
 )
 def test_leaves_ordinary_numbers_alone(text):

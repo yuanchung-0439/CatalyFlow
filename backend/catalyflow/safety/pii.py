@@ -12,8 +12,9 @@ PII_LABELS = (NATIONAL_ID, MOBILE, PHONE, EMAIL, CARD)
 PII_TOKEN = re.compile(r"\[(?:" + "|".join(PII_LABELS) + r")_\d+\]")
 
 _EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
-# 卡號：13–19 位數字，中間可用單一空格或連字號任意分組；是否為卡號再由 Luhn 檢查決定
-_CARD = re.compile(r"(?<![\w-])\d(?:[ -]?\d){12,18}(?![\w-])")
+# 卡號：13–19 位數字，中間可用單一空格或連字號任意分組；是否為卡號再由 Luhn 檢查決定。
+# 邊界只看英數字與連字號：中文緊貼卡號（「卡號4111…請確認」）也要遮罩
+_CARD = re.compile(r"(?<![A-Za-z0-9_-])\d(?:[ -]?\d){12,18}(?![A-Za-z0-9_-])")
 _NATIONAL_ID = re.compile(r"(?<![A-Za-z0-9])[A-Z][1289]\d{8}(?!\d)")
 _MOBILE = re.compile(r"(?<![\d+])(?:\+886[-\s]?|0)9\d{2}[-\s]?\d{3}[-\s]?\d{3}(?!\d)")
 _PHONE = re.compile(r"(?<![\d(])\(?0\d{1,2}\)?[-\s]?\d{3,4}[-\s]?\d{4}(?!\d)")
