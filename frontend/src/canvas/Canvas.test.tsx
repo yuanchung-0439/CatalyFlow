@@ -1,5 +1,8 @@
+import { render, screen } from "@testing-library/react";
+import { ReactFlowProvider } from "@xyflow/react";
 import { describe, expect, it } from "vitest";
 import type { FlowSpec } from "../api/types";
+import { BlockNode } from "./BlockNode";
 import { canvasFromSpec, removeBlock, specFromCanvas } from "./convert";
 
 const spec: FlowSpec = {
@@ -40,5 +43,26 @@ describe("流程格式與畫布互轉", () => {
     const { nodes, edges } = canvasFromSpec(spec);
     const result = specFromCanvas(nodes.filter((n) => n.id !== "out"), edges);
     expect(result.links.some((l) => l.target === "out")).toBe(false);
+  });
+});
+
+describe("被呼叫的積木", () => {
+  function renderNode(calls: { count: number; running: boolean; lastElapsedMs: number | null }) {
+    const props = {
+      id: "res",
+      data: { blockType: "agent", settings: { label: "查資料", model: "breeze2:8b" }, calls },
+      selected: false,
+    } as unknown as Parameters<typeof BlockNode>[0];
+    render(<ReactFlowProvider><BlockNode {...props} /></ReactFlowProvider>);
+  }
+
+  it("被呼叫兩次的下屬顯示「被找了 2 次」", () => {
+    renderNode({ count: 2, running: false, lastElapsedMs: 30 });
+    expect(screen.getByText("被找了 2 次")).toBeTruthy();
+  });
+
+  it("執行中的下屬顯示第幾次", () => {
+    renderNode({ count: 3, running: true, lastElapsedMs: null });
+    expect(screen.getByText("第 3 次…")).toBeTruthy();
   });
 });

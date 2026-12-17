@@ -15,6 +15,7 @@ import { Canvas } from "../canvas/Canvas";
 import { type BlockNode, canvasFromSpec, newBlockId, removeBlock, specFromCanvas } from "../canvas/convert";
 import { executionOrder } from "../canvas/order";
 import { Palette } from "../canvas/Palette";
+import { summarizeCalls } from "../canvas/calls";
 import { toRunStep, useRunProgress } from "../canvas/RunOverlay";
 import { SettingsPanel } from "../canvas/SettingsPanel";
 import { createDirtyTracker, guardLeave, setUnsavedChanges } from "../unsaved";
@@ -140,16 +141,18 @@ function Editor({ flowId }: { flowId: string }) {
     return () => window.removeEventListener("beforeunload", warn);
   }, [dirty]);
 
-  const displayNodes = useMemo(
-    () =>
-      progress
-        ? nodes.map((n) => ({
-            ...n,
-            data: { ...n.data, step: progress.steps[n.id] ? toRunStep(n.id, progress.steps[n.id]) : undefined },
-          }))
-        : nodes,
-    [nodes, progress],
-  );
+  const displayNodes = useMemo(() => {
+    if (!progress) return nodes;
+    const callees = summarizeCalls(progress.calls);
+    return nodes.map((n) => ({
+      ...n,
+      data: {
+        ...n.data,
+        step: progress.steps[n.id] ? toRunStep(n.id, progress.steps[n.id]) : undefined,
+        calls: callees[n.id],
+      },
+    }));
+  }, [nodes, progress]);
   const selected = useMemo(
     () => displayNodes.find((n) => n.id === selectedId) ?? null,
     [displayNodes, selectedId],

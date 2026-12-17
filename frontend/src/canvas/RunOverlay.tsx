@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api } from "../api/client";
-import type { RunEvent, RunStatus, RunStep, StepStatus } from "../api/types";
+import type { RunCall, RunEvent, RunStatus, RunStep, StepStatus } from "../api/types";
 
 export interface StepView {
   status: StepStatus;
@@ -48,6 +48,13 @@ export interface RunProgress {
   status: RunStatus;
   error: string | null;
   steps: StepMap;
+  calls: RunCall[];
+}
+
+/** 同一個 caller 與 seq 的呼叫只保留最新的狀態。 */
+function upsertCall(calls: RunCall[], call: RunCall): RunCall[] {
+  const index = calls.findIndex((c) => c.caller === call.caller && c.seq === call.seq);
+  return index < 0 ? [...calls, call] : calls.map((c, i) => (i === index ? call : c));
 }
 
 /** 這些狀態下串流會結束；等待審核的執行在核准後重新訂閱。 */
@@ -61,9 +68,14 @@ export function applyRunEvent(progress: RunProgress, event: RunEvent): RunProgre
       status: ended ? progress.status : event.status,
       error: ended ? progress.error : event.error,
       steps: event.steps.reduce(applyStepEvent, progress.steps),
+      calls: event.calls ?? progress.calls,
     };
   }
   if (event.type === "run_end") return { ...progress, status: event.status, error: event.error };
+  if (event.type === "call") {
+    const { type: _type, ...call } = event;
+    return { ...progress, calls: upsertCall(progress.calls, call) };
+  }
   return {
     ...progress,
     status: progress.status === "queued" ? "running" : progress.status,
@@ -83,7 +95,7 @@ export function useRunProgress(runId: string | null, blockIds: string[]): RunPro
     }
     let active = true;
     const ids = key ? key.split(",") : [];
-    const initial: RunProgress = { status: "queued", error: null, steps: initialSteps(ids) };
+    const initial: RunProgress = { status: "queued", error: null, steps: initialSteps(ids), calls: [] };
     setProgress(initial);
     const apply = (event: RunEvent) => {
       if (active) setProgress((current) => applyRunEvent(current ?? initial, event));
@@ -94,7 +106,7 @@ export function useRunProgress(runId: string | null, blockIds: string[]): RunPro
         .getRun(runId)
         .then((run) => {
           if (!active) return;
-          apply({ type: "snapshot", status: run.status, error: run.error, steps: run.steps });
+          apply({ type: "snapshot", status: run.status, error: run.error, steps: run.steps, calls: run.calls });
           if (run.status === "queued" || run.status === "running") timer = window.setTimeout(poll, 3000);
         })
         .catch(() => {

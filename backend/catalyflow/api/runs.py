@@ -327,6 +327,7 @@ def snapshot(detail: RunDetail) -> str:
             "status": detail.status,
             "error": detail.error,
             "steps": [step.model_dump() for step in detail.steps],
+            "calls": [call.model_dump() for call in detail.calls],
         }
     )
 

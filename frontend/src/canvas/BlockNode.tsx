@@ -51,10 +51,22 @@ function subtitle(type: string, s: Record<string, unknown>): string {
   }
 }
 
+/** Agent 的工具口在下緣、「當作工具」在上緣：委派關係畫成上下，主線維持左右。 */
+const BOTTOM_PORT = "tools";
+const TOP_PORT = "as_tool";
+
+function callNote(calls: BlockNodeType["data"]["calls"]): string | null {
+  if (!calls?.count) return null;
+  return calls.running ? `第 ${calls.count} 次…` : `被找了 ${calls.count} 次`;
+}
+
 export function BlockNode({ data, selected }: NodeProps<BlockNodeType>) {
   const def = BLOCKS[data.blockType];
-  const inputs = Object.entries(def.inputs);
-  const outputs = Object.keys(def.outputs);
+  const inputs = Object.entries(def.inputs).filter(([port]) => port !== BOTTOM_PORT);
+  const outputs = Object.keys(def.outputs).filter((port) => port !== TOP_PORT);
+  const hasTools = BOTTOM_PORT in def.inputs;
+  const asTool = TOP_PORT in def.outputs;
+  const note = callNote(data.calls);
   const step = data.step;
   const hasIssue = Boolean(data.issues?.length);
   const classes = ["node", selected ? "selected" : "", hasIssue ? "has-issue" : ""];
@@ -76,7 +88,7 @@ export function BlockNode({ data, selected }: NodeProps<BlockNodeType>) {
       </header>
       <div className="sub">{subtitle(data.blockType, data.settings)}</div>
       <div className="foot">
-        <span className="expands">{components} 個元件</span>
+        <span className="expands">{note ?? `${components} 個元件`}</span>
         {step ? (
           <StatusBadge
             status={step.status}
@@ -88,6 +100,18 @@ export function BlockNode({ data, selected }: NodeProps<BlockNodeType>) {
         <ul className="node-issues">
           {data.issues!.map((issue) => <li key={issue.code + issue.message}>{issue.message}</li>)}
         </ul>
+      )}
+      {hasTools && (
+        <span>
+          <Handle id={BOTTOM_PORT} type="target" position={Position.Bottom} className="port bottom tool" />
+          <span className="port-name bottom">{def.portLabels?.[BOTTOM_PORT]}</span>
+        </span>
+      )}
+      {asTool && (
+        <span>
+          <Handle id={TOP_PORT} type="source" position={Position.Top} className="port top tool" />
+          <span className="port-name top">{def.portLabels?.[TOP_PORT]}</span>
+        </span>
       )}
       {inputs.map(([port, type], i) => (
         <span key={port}>

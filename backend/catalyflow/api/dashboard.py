@@ -1,4 +1,4 @@
-"""首頁儀表板：今日自動執行、待審核、最新比較、今日安全攔截與最近執行。"""
+"""首頁儀表板：今日自動執行、待審核、最新比較、今日安全攔截、最近執行與最近一次 Agent 協作。"""
 
 import uuid
 from datetime import datetime, time
@@ -11,7 +11,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from catalyflow.api.runs import RunSummary, Session, run_query, summary
 from catalyflow.config import get_settings
-from catalyflow.db.models import Approval, AuditEvent, Comparison, Flow, Run, utcnow
+from catalyflow.db.models import Approval, AuditEvent, Comparison, Flow, Run, RunCall, utcnow
+from catalyflow.flowspec.blocks import BLOCKS
+from catalyflow.flowspec.model import BlockType
 
 router = APIRouter()
 AUTO_TRIGGERS = ("schedule", "webhook")
@@ -27,12 +29,62 @@ class LatestComparison(BaseModel):
     regressions: int
 
 
+class CollaborationCall(BaseModel):
+    caller: str
+    callee: str
+    caller_label: str
+    callee_label: str
+    count: int
+    elapsed_ms: int
+
+
+class LatestCollaboration(BaseModel):
+    run_id: uuid.UUID
+    flow_name: str
+    started_at: datetime
+    calls: list[CollaborationCall]
+
+
 class Dashboard(BaseModel):
     auto_runs_today: int
     pending_approvals: int
     latest_comparison: LatestComparison | None
     blocked_today: int
     recent_runs: list[RunSummary]
+    latest_collaboration: LatestCollaboration | None = None
+
+
+async def latest_collaboration(session: AsyncSession) -> LatestCollaboration | None:
+    """最近一筆有 Agent 呼叫紀錄的執行，依（呼叫者, 被呼叫者）照第一次呼叫的順序彙總。"""
+    counted = RunCall.status != "limit"
+    run_id = await session.scalar(
+        select(RunCall.run_id).where(counted).order_by(RunCall.created_at.desc()).limit(1)
+    )
+    if run_id is None:
+        return None
+    run, flow, version = (await session.execute(run_query().where(Run.id == run_id))).one()
+    labels = {
+        b["id"]: b.get("settings", {}).get("label") or BLOCKS[BlockType(b["type"])].label
+        for b in version.spec.get("blocks", [])
+    }
+    calls = await session.scalars(
+        select(RunCall).where(RunCall.run_id == run_id, counted)
+        .order_by(RunCall.created_at, RunCall.seq)
+    )
+    grouped: dict[tuple[str, str], CollaborationCall] = {}
+    for call in calls:
+        key = (call.caller_block, call.callee_block)
+        if key not in grouped:
+            grouped[key] = CollaborationCall(
+                caller=key[0], callee=key[1], caller_label=labels.get(key[0], key[0]),
+                callee_label=labels.get(key[1], key[1]), count=0, elapsed_ms=0,
+            )
+        grouped[key].count += 1
+        grouped[key].elapsed_ms += call.elapsed_ms or 0
+    return LatestCollaboration(
+        run_id=run.id, flow_name=flow.name, started_at=run.started_at or run.created_at,
+        calls=list(grouped.values()),
+    )
 
 
 def start_of_today(now: datetime) -> datetime:
@@ -85,6 +137,7 @@ async def dashboard_stats(session: AsyncSession, now: datetime) -> Dashboard:
         latest_comparison=latest,
         blocked_today=int(blocked or 0),
         recent_runs=[summary(run, flow, version) for run, flow, version in recent.all()],
+        latest_collaboration=await latest_collaboration(session),
     )
 
 

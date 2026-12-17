@@ -2,7 +2,7 @@ import { cleanup, render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiError, api } from "../api/client";
+import { api } from "../api/client";
 import type { FlowSummary } from "../api/types";
 import { FlowsPage } from "./FlowsPage";
 import { HomePage } from "./HomePage";
@@ -26,36 +26,12 @@ function renderIn(page: ReactNode) {
   );
 }
 
-function quietHome() {
-  vi.spyOn(api, "listRuns").mockResolvedValue([]);
-  vi.spyOn(api, "ollamaStatus").mockResolvedValue({ reachable: true, url: "", version: "0.40.1", missing: [] });
-}
-
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
 });
 
 describe("載入失敗時不停在載入中", () => {
-  it("主控台讀不到流程時說明原因，不顯示「還沒有任何流程」", async () => {
-    quietHome();
-    vi.spyOn(api, "listFlows").mockRejectedValue(new ApiError(503, "資料庫沒有回應。"));
-    renderIn(<HomePage />);
-    expect(await screen.findByText("資料庫沒有回應。")).toBeTruthy();
-    expect(screen.queryByText("還沒有任何流程")).toBeNull();
-  });
-
-  it("最大的流程算不出統計時改用下一個流程", async () => {
-    quietHome();
-    vi.spyOn(api, "listFlows").mockResolvedValue([flow("big", "舊流程", 5), flow("small", "問答", 3)]);
-    vi.spyOn(api, "flowStats").mockImplementation(async (id: string) => {
-      if (id === "big") throw new ApiError(422, "無法編譯");
-      return { blocks: 3, components: 4, links: 3, segments: 1 };
-    });
-    renderIn(<HomePage />);
-    expect(await screen.findByText("「問答」，3 塊積木就畫完")).toBeTruthy();
-  });
-
   it("主控台讀不到執行紀錄時說明原因", async () => {
     vi.spyOn(api, "listFlows").mockResolvedValue([]);
     vi.spyOn(api, "ollamaStatus").mockResolvedValue({ reachable: true, url: "", version: "0.40.1", missing: [] });

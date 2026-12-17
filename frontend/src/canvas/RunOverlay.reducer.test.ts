@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
+import type { RunCall } from "../api/types";
+import { summarizeCalls } from "./calls";
 import { applyRunEvent, initialSteps } from "./RunOverlay";
 
-const start = { status: "running" as const, error: null, steps: initialSteps(["in", "out"]) };
+const start = { status: "running" as const, error: null, steps: initialSteps(["in", "out"]), calls: [] as RunCall[] };
 
 describe("applyRunEvent", () => {
   it("結束後晚到的 snapshot 不會把狀態改回執行中", () => {
@@ -34,7 +36,7 @@ describe("applyRunEvent", () => {
 });
 
 describe("第二階段的狀態", () => {
-  const three = { status: "running" as const, error: null, steps: initialSteps(["in", "ap", "out"]) };
+  const three = { status: "running" as const, error: null, steps: initialSteps(["in", "ap", "out"]), calls: [] as RunCall[] };
 
   it("審核積木進入等待審核時，其他積木狀態不變", () => {
     let next = applyRunEvent(three, { block_id: "in", status: "done", output_preview: "hi", error: null, elapsed_ms: 3 });
@@ -56,5 +58,34 @@ describe("第二階段的狀態", () => {
     const blocked = applyRunEvent(three, { block_id: "ap", status: "blocked", output_preview: null, error: "疑似提示注入", elapsed_ms: null });
     const late = applyRunEvent(blocked, { block_id: "ap", status: "running", output_preview: null, error: null, elapsed_ms: null });
     expect(late.steps.ap.status).toBe("blocked");
+  });
+});
+
+function call(seq: number, callee: string, status: RunCall["status"], elapsed: number | null = null): RunCall {
+  return { caller: "sup", callee, seq, status, task_preview: `任務 ${seq}`, result_preview: null, error: null, elapsed_ms: elapsed };
+}
+
+describe("Agent 的呼叫紀錄", () => {
+  it("call 事件更新進度，同一個 caller 與 seq 只保留最新的", () => {
+    let next = applyRunEvent(start, { type: "call", ...call(1, "res", "running") });
+    next = applyRunEvent(next, { type: "call", ...call(2, "wri", "running") });
+    next = applyRunEvent(next, { type: "call", ...call(1, "res", "done", 120) });
+    expect(next.calls.map((c) => [c.seq, c.callee, c.status])).toEqual([[1, "res", "done"], [2, "wri", "running"]]);
+    expect(next.status).toBe("running");
+  });
+
+  it("snapshot 帶來的呼叫紀錄會取代目前的", () => {
+    const next = applyRunEvent(start, { type: "snapshot", status: "running", error: null, steps: [], calls: [call(1, "res", "done", 5)] });
+    expect(next.calls).toHaveLength(1);
+  });
+
+  it("summarizeCalls 依被呼叫的積木統計次數，略過上限紀錄", () => {
+    const summary = summarizeCalls([
+      call(1, "res", "done", 100), call(2, "res", "running"), call(3, "wri", "done", 40), call(4, "sup", "limit"),
+    ]);
+    expect(summary).toEqual({
+      res: { count: 2, running: true, lastElapsedMs: 100 },
+      wri: { count: 1, running: false, lastElapsedMs: 40 },
+    });
   });
 });

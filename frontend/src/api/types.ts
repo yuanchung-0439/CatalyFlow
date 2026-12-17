@@ -125,6 +125,18 @@ export interface RunStep {
   elapsed_ms: number | null;
 }
 
+/** Agent 使用一次工具或委派一位下屬；seq 在同一次執行、同一個 caller 內從 1 起算。 */
+export interface RunCall {
+  caller: string;
+  callee: string;
+  seq: number;
+  status: "running" | "done" | "failed" | "limit";
+  task_preview: string | null;
+  result_preview: string | null;
+  error: string | null;
+  elapsed_ms: number | null;
+}
+
 export interface RunOutput {
   block_id: string;
   content: string;
@@ -154,6 +166,7 @@ export interface RunDetail extends Run {
   spec: FlowSpec;
   steps: RunStep[];
   outputs: RunOutput[];
+  calls: RunCall[];
 }
 
 export interface Batch {
@@ -276,8 +289,9 @@ export interface ComparisonDetail extends Comparison {
 
 /** SSE 事件：先送 snapshot，之後是步驟事件，最後是 run_end。 */
 export type RunEvent =
-  | { type: "snapshot"; status: RunStatus; error: string | null; steps: RunStep[] }
+  | { type: "snapshot"; status: RunStatus; error: string | null; steps: RunStep[]; calls?: RunCall[] }
   | { type: "run_end"; status: RunStatus; error: string | null }
+  | ({ type: "call" } & RunCall)
   | (RunStep & { type?: undefined });
 
 /** 排程：時間與輸入跟著上線版的排程積木，這裡只管暫停、恢復、立即執行與收件匣。 */
@@ -343,6 +357,12 @@ export interface Dashboard {
   } | null;
   blocked_today: number;
   recent_runs: Run[];
+  latest_collaboration: {
+    run_id: string;
+    flow_name: string;
+    started_at: string;
+    calls: { caller: string; callee: string; caller_label: string; callee_label: string; count: number; elapsed_ms: number }[];
+  } | null;
 }
 
 export interface OllamaStatus {

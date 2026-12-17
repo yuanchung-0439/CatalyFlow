@@ -26,6 +26,19 @@ describe("canConnect", () => {
     expect(canConnect("schedule", "out", "doc_parse", "in", { kind: "text" }).ok).toBe(false);
   });
 
+  it("Agent 的「當作工具」可以接到另一個 Agent 的工具口", () => {
+    expect(canConnect("agent", "as_tool", "agent", "tools", {})).toEqual({ ok: true });
+    expect(canConnect("knowledge", "as_tool", "agent", "tools", {})).toEqual({ ok: true });
+    expect(canConnect("agent", "as_tool", "output", "in", {})).toEqual({
+      ok: false,
+      reason: "工具、當作工具的 Agent 與知識庫只能接到 Agent 的工具口。",
+    });
+    expect(canConnect("agent", "out", "agent", "tools", {})).toEqual({
+      ok: false,
+      reason: "Agent 的工具口只能接工具，或其他 Agent、知識庫的「當作工具」。",
+    });
+  });
+
   it("工具接到 Agent 的工具口", () => {
     expect(canConnect("tool", "out", "agent", "tools", {})).toEqual({ ok: true });
   });

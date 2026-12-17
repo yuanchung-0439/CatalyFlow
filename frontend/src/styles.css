@@ -97,6 +97,18 @@ h2 { font-size: 17px; font-weight: 700; margin: 0 0 12px; }
 .s-block { color: var(--ink); } .s-block .dot { background: var(--ink); border-radius: 2px; }
 
 /* 首頁：反應能量圖 */
+.collab { margin-bottom: 28px; display: flex; flex-direction: column; gap: 10px; align-items: flex-start; }
+.collab h2 { margin: 0; }
+.collab p { margin: 0; }
+.collab-line { list-style: none; margin: 4px 0; padding: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.collab-line li { padding: 5px 12px; border: 1px solid var(--hair); border-radius: 999px; font-size: 14px; }
+.collab-line li.lead { font-weight: 600; }
+.collab-line li + li::before { content: "→"; margin: 0 8px 0 -2px; color: var(--graphite); }
+.call-list section + section { margin-top: 12px; }
+.call-list h3 { margin: 0 0 4px; font-size: 14px; }
+.call-list ol { margin: 0; padding-left: 18px; display: grid; gap: 6px; font-size: 13px; }
+.call-list li.failed .muted { color: var(--st-fail); }
+.call-list li.limit { color: var(--graphite); font-style: italic; }
 .energy { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 0; overflow: hidden; margin-bottom: 28px; }
 .energy figure { margin: 0; padding: 26px 8px 14px 26px; }
 .energy svg { width: 100%; height: auto; display: block; }
@@ -385,6 +397,8 @@ h2 { font-size: 17px; font-weight: 700; margin: 0 0 12px; }
 .canvas-wrap .port-name { background: rgba(247,249,252,.9); padding: 0 3px; border-radius: 3px; pointer-events: none; z-index: 1; }
 .canvas-wrap .port-name.left { left: auto; right: calc(100% + 9px); }
 .canvas-wrap .port-name.right { right: auto; left: calc(100% + 9px); }
+.canvas-wrap .port-name.bottom { left: 50%; top: calc(100% + 8px); transform: translateX(-50%); }
+.canvas-wrap .port-name.top { left: 50%; bottom: calc(100% + 8px); transform: translateX(-50%); }
 
 /* 第二階段：提示、開關、上線版 */
 .notice { display: block; padding: 12px 14px; border: 1px solid var(--hair); border-radius: 8px; background: var(--slide); font-size: 14px; }

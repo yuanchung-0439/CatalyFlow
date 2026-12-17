@@ -1,11 +1,14 @@
 import type { Edge, Node } from "@xyflow/react";
 import type { Block, BlockType, FlowSpec, Link, RunStep, ValidationIssue } from "../api/types";
+import type { CalleeView } from "./calls";
 
 export interface BlockData extends Record<string, unknown> {
   blockType: BlockType;
   settings: Record<string, unknown>;
   issues?: ValidationIssue[];
   step?: RunStep;
+  /** 這塊積木被其他 Agent 當作工具呼叫的情形。 */
+  calls?: CalleeView;
 }
 
 export type BlockNode = Node<BlockData, "block">;

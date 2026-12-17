@@ -22,13 +22,13 @@ export function canConnect(
   if (!from || !to) return { ok: false, reason: "這個連接埠不存在。" };
   if (from === to) return { ok: true };
   if (from === "document") return { ok: false, reason: `文件需要先經過『文件解析』才能交給 ${target}` };
-  if (from === "data") return { ok: false, reason: "「工具」只能接到 Agent 的工具口。" };
-  if (to === "data") return { ok: false, reason: "Agent 的工具口只能接「工具」積木。" };
+  if (from === "data") return { ok: false, reason: "工具、當作工具的 Agent 與知識庫只能接到 Agent 的工具口。" };
+  if (to === "data") return { ok: false, reason: "Agent 的工具口只能接工具，或其他 Agent、知識庫的「當作工具」。" };
   if (to === "document") return { ok: false, reason: "文件解析需要檔案：請把「輸入」積木的類型設為檔案。" };
   return { ok: false, reason: `型別不符，無法接到「${target}」。` };
 }
 
-/** 除了 Agent 的工具口，每個輸入只能接一條連線（Langflow 的單值欄位只會保留一個來源）。 */
+/** 除了 Agent 的工具口，每個輸入只能接一條連線。 */
 export function inputAlreadyLinked(
   edges: { target: string; targetHandle?: string | null }[],
   target: string,

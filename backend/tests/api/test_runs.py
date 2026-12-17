@@ -243,7 +243,8 @@ async def test_events_stream_recovers_when_redis_run_end_is_missing(
         json.loads(line[6:]) for line in response.text.splitlines() if line.startswith("data: ")
     ]
     initial, final, end = events
-    assert initial == {"type": "snapshot", "status": "queued", "error": None, "steps": []}
+    assert initial == {
+        "type": "snapshot", "status": "queued", "error": None, "steps": [], "calls": []}
     assert final == {
         "type": "snapshot",
         "status": status,
@@ -254,6 +255,7 @@ async def test_events_stream_recovers_when_redis_run_end_is_missing(
                 "output_preview": None, "elapsed_ms": None,
             }
         ],
+        "calls": [],
     }
     assert end == {"type": "run_end", "status": status, "error": error}
 

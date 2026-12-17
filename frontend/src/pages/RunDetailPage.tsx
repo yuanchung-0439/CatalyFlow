@@ -5,9 +5,11 @@ import { ApiError, api } from "../api/client";
 import type { RunDetail } from "../api/types";
 import { blockLabel } from "../canvas/blockTypes";
 import { Canvas } from "../canvas/Canvas";
+import { summarizeCalls } from "../canvas/calls";
 import { canvasFromSpec } from "../canvas/convert";
 import { toRunStep, useRunProgress } from "../canvas/RunOverlay";
 import { SettingsPanel } from "../canvas/SettingsPanel";
+import { CallList } from "../components/CallList";
 import { StatusBadge } from "../components/StatusBadge";
 import { StepTimeline } from "../components/StepTimeline";
 import { duration, relativeTime, runDuration } from "../format";
@@ -31,15 +33,17 @@ function Detail({ runId }: { runId: string }) {
     }
   }, [progress?.status, runId]);
 
+  const calls = progress?.calls.length ? progress.calls : run?.calls ?? [];
   const nodes = useMemo(() => {
     if (!run) return [];
     const steps = new Map(run.steps.map((s) => [s.block_id, s]));
+    const callees = summarizeCalls(calls);
     return canvasFromSpec(run.spec).nodes.map((n) => {
       const liveStep = progress?.steps[n.id];
       const step = liveStep && liveStep.status !== "pending" ? toRunStep(n.id, liveStep) : steps.get(n.id);
-      return { ...n, selected: n.id === selectedId, data: { ...n.data, step } };
+      return { ...n, selected: n.id === selectedId, data: { ...n.data, step, calls: callees[n.id] } };
     });
-  }, [run, progress, selectedId]);
+  }, [run, progress, selectedId, calls]);
   const edges = useMemo(() => (run ? canvasFromSpec(run.spec).edges : []), [run]);
 
   if (error) {
@@ -90,6 +94,12 @@ function Detail({ runId }: { runId: string }) {
               <h2>每塊積木的耗時</h2>
               <StepTimeline spec={run.spec} steps={steps} />
             </div>
+            {calls.length > 0 && (
+              <div>
+                <h2>Agent 之間的委派</h2>
+                <CallList calls={calls} labels={labels} />
+              </div>
+            )}
             <div>
               <h2>輸出</h2>
               {run.outputs.length ? (

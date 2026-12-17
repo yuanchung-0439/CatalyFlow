@@ -11,6 +11,7 @@ const base: Dashboard = {
   blocked_today: 1,
   latest_comparison: { id: "c1", flow_name: "合約與發票分類", version_a: 1, version_b: 2, accuracy_a: 0.85, accuracy_b: 0.9, regressions: 1 },
   recent_runs: [],
+  latest_collaboration: null,
 };
 
 beforeEach(() => {
@@ -45,5 +46,37 @@ describe("HomePage 儀表板", () => {
     render(<MemoryRouter><HomePage /></MemoryRouter>);
     expect(await screen.findByText("還沒有版本比較")).toBeInTheDocument();
     expect(within(metric("最新版本測試結果")).getByRole("link", { name: "到測試比較" })).toHaveAttribute("href", "/tests");
+  });
+});
+
+describe("最近一次 Agent 協作", () => {
+  it("首頁顯示最近一次 Agent 協作的時間軸", async () => {
+    vi.spyOn(api, "dashboard").mockResolvedValue({
+      ...base,
+      latest_collaboration: {
+        run_id: "r9",
+        flow_name: "研究助理",
+        started_at: "2026-12-18T02:00:00Z",
+        calls: [
+          { caller: "lead", callee: "res", caller_label: "研究主管", callee_label: "查資料 Agent", count: 2, elapsed_ms: 9000 },
+          { caller: "lead", callee: "wri", caller_label: "研究主管", callee_label: "寫稿 Agent", count: 1, elapsed_ms: 4000 },
+        ],
+      },
+    });
+    render(<MemoryRouter><HomePage /></MemoryRouter>);
+    const card = (await screen.findByRole("heading", { name: "最近一次 Agent 協作" })).closest(".collab") as HTMLElement;
+    const steps = within(card).getAllByRole("listitem").map((li) => li.textContent);
+    expect(steps).toEqual(["研究主管", "查資料 Agent ×2", "寫稿 Agent ×1"]);
+    expect(within(card).getByRole("link", { name: "查看這次執行" })).toHaveAttribute("href", "/runs/r9");
+  });
+
+  it("沒有協作紀錄時引導打開研究助理", async () => {
+    vi.spyOn(api, "dashboard").mockResolvedValue(base);
+    vi.spyOn(api, "listFlows").mockResolvedValue([
+      { id: "f7", name: "研究助理", version: 1, created_at: "", updated_at: "", block_types: [], last_run: null, live_version: null },
+    ]);
+    render(<MemoryRouter><HomePage /></MemoryRouter>);
+    expect(await screen.findByText("還沒有 Agent 協作的紀錄。打開「研究助理」問一個問題試試看。")).toBeInTheDocument();
+    expect(await screen.findByRole("link", { name: "打開研究助理" })).toHaveAttribute("href", "/flows/f7");
   });
 });
