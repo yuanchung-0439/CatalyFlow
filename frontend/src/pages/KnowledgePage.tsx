@@ -165,8 +165,8 @@ export function KnowledgePage() {
                 uploadFiles(Array.from(event.dataTransfer.files));
               }}>
                 <svg width="34" height="34" viewBox="0 0 34 34" aria-hidden="true">
-                  <path d="M17 23V8M11 14l6-6 6 6" fill="none" stroke="#4C3BCF" strokeWidth="2" />
-                  <path d="M6 22v5h22v-5" fill="none" stroke="#9AA3B2" strokeWidth="2" />
+                  <path d="M17 23V8M11 14l6-6 6 6" fill="none" style={{ stroke: "var(--accent)" }} strokeWidth="2" />
+                  <path d="M6 22v5h22v-5" fill="none" style={{ stroke: "var(--mute)" }} strokeWidth="2" />
                 </svg>
                 <p><b>把文件拖到這裡</b><br />PDF、Word、PowerPoint、Excel、Markdown、純文字或圖片，單檔 50 MB 以內。</p>
                 <input ref={fileInput} type="file" hidden multiple accept=".pdf,.docx,.pptx,.xlsx,.md,.txt,.png,.jpg,.jpeg"

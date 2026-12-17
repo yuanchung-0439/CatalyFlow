@@ -27,7 +27,7 @@ export function OllamaFoot() {
   if (failed) {
     return (
       <div className="rail-foot">
-        <div className="down"><span className="dot" style={{ background: "#FF6B76" }} />連不到 CatalyFlow 服務</div>
+        <div className="down"><span className="dot" style={{ background: "var(--danger)" }} />連不到 CatalyFlow 服務</div>
         <p>請確認後端正在執行。</p>
       </div>
     );
@@ -37,7 +37,7 @@ export function OllamaFoot() {
   if (!status.reachable) {
     return (
       <div className="rail-foot">
-        <div className="down"><span className="dot" style={{ background: "#FF6B76" }} />Ollama 連不上</div>
+        <div className="down"><span className="dot" style={{ background: "var(--danger)" }} />Ollama 連不上</div>
         <p>請在這台電腦啟動 Ollama（{host}）。</p>
       </div>
     );
@@ -45,14 +45,14 @@ export function OllamaFoot() {
   if (status.missing.length) {
     return (
       <div className="rail-foot">
-        <div className="warn"><span className="dot" style={{ background: "#FFC14D" }} />缺少 {status.missing.length} 個模型</div>
+        <div className="warn"><span className="dot" style={{ background: "var(--warn)" }} />缺少 {status.missing.length} 個模型</div>
         <p>{status.missing.map((m) => <code key={m} style={{ display: "block" }}>ollama pull {m}</code>)}</p>
       </div>
     );
   }
   return (
     <div className="rail-foot">
-      <div className="ok"><span className="dot" style={{ background: "#3DD6A8" }} />Ollama 已連線</div>
+      <div className="ok"><span className="dot" style={{ background: "var(--ok)", boxShadow: "0 0 6px var(--ok)" }} />Ollama 已連線</div>
       <p className="rail-host">{host}</p>
       {status.version && <p>版本 {status.version}</p>}
     </div>
@@ -130,8 +130,8 @@ export function Brand() {
   return (
     <NavLink className="brand" to="/" onClick={guardLeave}>
       <svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true">
-        <path d="M2 22 C 8 22, 9 5, 14 5 S 20 22, 26 22" fill="none" stroke="#5B6479" strokeWidth="2" />
-        <path d="M2 22 C 8 22, 10 13, 14 13 S 20 22, 26 22" fill="none" stroke="#A99CFF" strokeWidth="2.4" />
+        <path d="M2 22 C 8 22, 9 5, 14 5 S 20 22, 26 22" fill="none" style={{ stroke: "var(--edge)" }} strokeWidth="2" />
+        <path d="M2 22 C 8 22, 10 13, 14 13 S 20 22, 26 22" fill="none" style={{ stroke: "var(--accent)" }} strokeWidth="2.4" />
       </svg>
       <span>CatalyFlow</span>
     </NavLink>

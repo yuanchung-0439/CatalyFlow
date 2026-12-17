@@ -12,5 +12,7 @@ export default defineConfig({
     environment: "jsdom",
     globals: true,
     setupFiles: ["./src/test-setup.ts"],
+    // theme.test.ts 要讀樣式表的原文檢查對比與色碼
+    css: { include: [/styles\.css/] },
   },
 });
