@@ -2,7 +2,7 @@ import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { ApiError, api } from "../api/client";
 import type { FlowSummary, Template } from "../api/types";
-import { BLOCK_COLORS } from "../canvas/colors";
+import { CATEGORY_COLOR } from "../canvas/colors";
 import { StatusBadge } from "../components/StatusBadge";
 import { relativeTime } from "../format";
 import { starterSpec } from "../starter";
@@ -67,7 +67,7 @@ function FlowRow({ flow, onChanged, onError }: {
       <td className="hide-sm">
         <span className="chain" aria-label={`${flow.block_types.length} 塊積木`}>
           {flow.block_types.map((type, i) => (
-            <i key={i} style={{ background: BLOCK_COLORS[type] }} />
+            <i key={i} style={{ background: CATEGORY_COLOR[type] }} />
           ))}
         </span>{" "}
         {flow.block_types.length}

@@ -1,9 +1,11 @@
 import { Handle, type NodeProps, Position } from "@xyflow/react";
+import type { CSSProperties } from "react";
 import type { PortType } from "../api/types";
 import { StatusBadge } from "../components/StatusBadge";
 import { duration } from "../format";
 import { describeCron } from "../cron";
 import { BLOCKS, blockLabel } from "./blockTypes";
+import { CATEGORY_COLOR } from "./colors";
 import type { BlockNode as BlockNodeType } from "./convert";
 import { Glyph } from "./glyphs";
 import { outputPortType } from "./ports";
@@ -79,7 +81,7 @@ export function BlockNode({ data, selected }: NodeProps<BlockNodeType>) {
   if (step?.status === "blocked") classes.push("st-block");
 
   return (
-    <div className={classes.join(" ")}>
+    <div className={classes.join(" ")} style={{ "--c": CATEGORY_COLOR[data.blockType] } as CSSProperties}>
       <header>
         <span className="glyph"><Glyph type={data.blockType} /></span>
         <b>{blockLabel(data.blockType, data.settings)}</b>

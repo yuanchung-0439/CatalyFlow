@@ -20,7 +20,7 @@ import { DRAG_TYPE } from "./Palette";
 import { canConnect, inputAlreadyLinked, outputPortType } from "./ports";
 
 const nodeTypes = { block: BlockNode };
-const EDGE_COLORS: Record<PortType, string> = { text: "#2F6BDE", document: "#B26A2E", data: "#14866D" };
+const ACTIVE: Record<PortType, string> = { text: "var(--port-text)", document: "var(--port-doc)", data: "var(--port-tool)" };
 const NODE_WIDTH = 180;
 
 interface Props {
@@ -33,6 +33,27 @@ interface Props {
   onReject?: (reason: string) => void;
   onSelect?: (id: string | null) => void;
   onDropBlock?: (type: BlockType, position: { x: number; y: number }) => void;
+}
+
+/** 連線外觀：一般與工具類兩種顏色；來源跑完或在跑、目標正在跑時加上 live（資料正在流過）。 */
+export function styleEdges(edges: Edge[], nodes: BlockNodeType[]): Edge[] {
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  return edges.map((edge) => {
+    const source = byId.get(edge.source);
+    const target = byId.get(edge.target);
+    const type = source
+      ? outputPortType(source.data.blockType, edge.sourceHandle ?? "out", source.data.settings) ?? "text"
+      : "text";
+    const from = source?.data.step?.status;
+    const live = (from === "done" || from === "running") && target?.data.step?.status === "running";
+    const ran = from === "done" && Boolean(target?.data.step && target.data.step.status !== "pending");
+    const classes = [type === "data" ? "tool" : "", live ? "live" : "", ran ? "ran" : ""].filter(Boolean);
+    return {
+      ...edge,
+      className: classes.join(" ") || undefined,
+      style: live || ran ? { stroke: ACTIVE[type] } : undefined,
+    };
+  });
 }
 
 /** 文件解析之後會切段：在畫布上畫一條虛線提醒。 */
@@ -69,25 +90,7 @@ export function Canvas({
   const flow = useReactFlow();
   const byId = useMemo(() => new Map(nodes.map((n) => [n.id, n])), [nodes]);
 
-  const styledEdges = useMemo(
-    () =>
-      edges.map((edge) => {
-        const source = byId.get(edge.source);
-        const type = source
-          ? outputPortType(source.data.blockType, edge.sourceHandle ?? "out", source.data.settings) ?? "text"
-          : "text";
-        const ran = source?.data.step?.status === "done";
-        return {
-          ...edge,
-          style: {
-            stroke: EDGE_COLORS[type],
-            strokeDasharray: type === "data" ? "5 4" : undefined,
-            opacity: source?.data.step && !ran ? 0.55 : 1,
-          },
-        };
-      }),
-    [edges, byId],
-  );
+  const styledEdges = useMemo(() => styleEdges(edges, nodes), [edges, nodes]);
 
   function connect(connection: Connection) {
     const source = byId.get(connection.source);
@@ -147,16 +150,16 @@ export function Canvas({
         minZoom={0.3}
         maxZoom={1.5}
         proOptions={{ hideAttribution: true }}
+        colorMode="dark"
       >
-        <Background variant={BackgroundVariant.Lines} gap={24} color="rgba(47,107,222,0.07)" />
-        <Background id="major" variant={BackgroundVariant.Lines} gap={120} color="rgba(47,107,222,0.13)" />
+        <Background variant={BackgroundVariant.Dots} gap={22} size={1.2} color="#21344D" />
         <SegmentCuts nodes={nodes} />
         <Controls showInteractive={false} position="bottom-right" />
       </ReactFlow>
       <div className="legend" aria-label="連接埠型別">
-        <span><i className="dot" style={{ background: "var(--port-doc)" }} />文件</span>
-        <span><i className="dot" style={{ background: "var(--port-text)" }} />文字</span>
-        <span><i className="dot" style={{ background: "var(--port-tool)" }} />工具</span>
+        <span><i className="dot" style={{ background: "var(--port-doc)", color: "var(--port-doc)" }} />文件</span>
+        <span><i className="dot" style={{ background: "var(--port-text)", color: "var(--port-text)" }} />文字</span>
+        <span><i className="dot" style={{ background: "var(--port-tool)", color: "var(--port-tool)" }} />工具</span>
       </div>
     </div>
   );

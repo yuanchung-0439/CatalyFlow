@@ -1,15 +1,15 @@
 import type { BlockType } from "../api/types";
 
-/** 每種積木在列表與畫布上使用的代表色。 */
-export const BLOCK_COLORS: Record<BlockType, string> = {
-  input: "#2F6BDE",
-  doc_parse: "#B26A2E",
-  agent: "#4C3BCF",
-  tool: "#14866D",
-  knowledge: "#2F6BDE",
-  condition: "#8A93A6",
-  approval: "#C3CAD8",
-  safety: "#C3CAD8",
-  schedule: "#C3CAD8",
-  output: "#C3CAD8",
+/** 每種積木的類別色：積木上緣、圖示與流程列表的色塊都用它。 */
+export const CATEGORY_COLOR: Record<BlockType, string> = {
+  agent: "var(--cat-agent)",
+  approval: "var(--cat-review)",
+  safety: "var(--cat-danger)",
+  knowledge: "var(--cat-kb)",
+  input: "var(--cat-io)",
+  output: "var(--cat-io)",
+  schedule: "var(--cat-io)",
+  doc_parse: "var(--port-doc)",
+  tool: "var(--port-tool)",
+  condition: "var(--mute)",
 };

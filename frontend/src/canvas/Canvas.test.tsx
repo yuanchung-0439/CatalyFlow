@@ -3,6 +3,7 @@ import { ReactFlowProvider } from "@xyflow/react";
 import { describe, expect, it } from "vitest";
 import type { FlowSpec } from "../api/types";
 import { BlockNode } from "./BlockNode";
+import { styleEdges } from "./Canvas";
 import { canvasFromSpec, removeBlock, specFromCanvas } from "./convert";
 
 const spec: FlowSpec = {
@@ -64,5 +65,41 @@ describe("被呼叫的積木", () => {
   it("執行中的下屬顯示第幾次", () => {
     renderNode({ count: 3, running: true, lastElapsedMs: null });
     expect(screen.getByText("第 3 次…")).toBeTruthy();
+  });
+});
+
+describe("夜間訊號台畫布", () => {
+  function renderAgent() {
+    const props = {
+      id: "ag",
+      data: { blockType: "agent", settings: { label: "主管", model: "qwen3:4b-instruct" } },
+      selected: false,
+    } as unknown as Parameters<typeof BlockNode>[0];
+    return render(<ReactFlowProvider><BlockNode {...props} /></ReactFlowProvider>);
+  }
+
+  it("積木上緣顯示類別色", () => {
+    const { container } = renderAgent();
+    expect((container.querySelector(".node") as HTMLElement).getAttribute("style")).toContain("var(--cat-agent)");
+  });
+
+  it("Agent 的工具輸入點在下緣、當作工具在上緣", () => {
+    const { container } = renderAgent();
+    expect(container.querySelector('[data-handleid="tools"]')?.classList.contains("react-flow__handle-bottom")).toBe(true);
+    expect(container.querySelector('[data-handleid="as_tool"]')?.classList.contains("react-flow__handle-top")).toBe(true);
+    expect(container.querySelector('[data-handleid="in"]')?.classList.contains("react-flow__handle-left")).toBe(true);
+  });
+
+  it("資料正在流過的連線加上 live", () => {
+    const { nodes, edges } = canvasFromSpec(spec);
+    const step = (id: string, status: "done" | "running") => ({ block_id: id, status, output_preview: null, error: null, elapsed_ms: null });
+    const live = nodes.map((n) =>
+      n.id === "in" ? { ...n, data: { ...n.data, step: step("in", "done") } }
+      : n.id === "ag" ? { ...n, data: { ...n.data, step: step("ag", "running") } }
+      : n);
+    const styled = styleEdges(edges, live);
+    expect(styled.find((e) => e.source === "in")?.className).toContain("live");
+    expect(styled.find((e) => e.source === "ag")?.className ?? "").not.toContain("live");
+    expect(styled.find((e) => e.source === "calc")?.className).toContain("tool");
   });
 });
