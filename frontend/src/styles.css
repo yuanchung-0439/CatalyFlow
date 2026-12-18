@@ -1,5 +1,6 @@
 :root {
   color-scheme: dark;
+  --block-gap: 24px; /* 首頁各模塊之間的統一間距 */
   --bg: #0E1A2B;
   --panel: #13233A;
   --panel-2: #182B45;
@@ -116,7 +117,7 @@ h2 { font-size: 17px; font-weight: 700; margin: 0 0 12px; }
 .s-block { color: var(--cat-danger); } .s-block .dot { background: var(--cat-danger); border-radius: 2px; }
 
 /* 首頁：最近一次 Agent 協作 */
-.collab { margin-bottom: 28px; display: grid; gap: 18px; }
+.collab { margin-bottom: var(--block-gap); display: grid; gap: 18px; }
 .collab h2 { margin: 0; }
 .collab p { margin: 0; }
 .collab-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 14px; }
@@ -133,7 +134,7 @@ h2 { font-size: 17px; font-weight: 700; margin: 0 0 12px; }
 .collab-bar { height: 6px; border-radius: 999px; background: var(--line); overflow: hidden; }
 .collab-bar i { display: block; height: 100%; border-radius: inherit; background: var(--c); }
 .collab-time { color: var(--mute); font-size: 13px; text-align: right; font-variant-numeric: tabular-nums; }
-.collab-branches { position: relative; flex: 1; min-width: 0; list-style: none; margin: 0; padding: 0 0 0 52px; display: grid; gap: 12px; }
+.collab-branches { position: relative; flex: 1; min-width: 0; list-style: none; margin: 0; padding: 0 0 0 52px; display: grid; gap: 16px; }
 .collab-branches::before { content: ""; position: absolute; left: 0; top: 50%; width: 26px; border-top: 2px dashed #2F6B5A; }
 .collab-branches > li { position: relative; display: flex; align-items: center; min-width: 0; }
 .collab-branches > li > .collab-node { flex: 0 1 460px; min-width: 0; }
@@ -171,7 +172,7 @@ h2 { font-size: 17px; font-weight: 700; margin: 0 0 12px; }
 .curve-label { font-family: var(--font); font-size: 17px; }
 .axis-label { font-size: 12px; fill: var(--mute); }
 
-.home-grid { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: 20px; }
+.home-grid { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: var(--block-gap); }
 .home-grid .panel { padding: 20px 22px; }
 .list { list-style: none; margin: 0; padding: 0; }
 .run-line { display: grid; grid-template-columns: 1fr auto auto; gap: 16px; align-items: center; padding: 10px 0; border-top: 1px solid var(--line); }
@@ -494,7 +495,7 @@ mark, .pii-token { background: rgba(242, 193, 78, .28); color: var(--ink); borde
 .notification.unread b::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 6px; background: var(--accent); border-radius: 50%; vertical-align: 2px; }
 
 /* 儀表板 */
-.metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; margin-bottom: 24px; }
+.metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--block-gap); margin-bottom: var(--block-gap); }
 .metric { display: flex; flex-direction: column; align-items: flex-start; padding: 16px 18px; min-width: 0; }
 .metric h2 { font-size: 14px; color: var(--mute); margin-bottom: 5px; font-weight: 500; }
 .metric strong { font-size: 30px; line-height: 1.2; font-weight: 600; margin-bottom: 4px; }
@@ -520,7 +521,7 @@ mark, .pii-token { background: rgba(242, 193, 78, .28); color: var(--ink); borde
 }
 @media (max-width: 720px) {
   .notifications { top: 48px; bottom: auto; left: auto; right: 8px; position: fixed; width: min(380px, calc(100% - 16px)); }
-  .metrics { gap: 8px; }
+  :root { --block-gap: 14px; }
   .metric { padding: 12px; }
   .metric .score { font-size: 19px; }
   .panel-pad { padding: 16px; }
