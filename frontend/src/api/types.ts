@@ -353,7 +353,7 @@ export interface Dashboard {
     run_id: string;
     flow_name: string;
     started_at: string;
-    calls: { caller: string; callee: string; caller_label: string; callee_label: string; count: number; elapsed_ms: number }[];
+    calls: { caller: string; callee: string; caller_label: string; callee_label: string; callee_type: string; count: number; elapsed_ms: number }[];
   } | null;
 }
 

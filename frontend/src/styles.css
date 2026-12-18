@@ -116,13 +116,53 @@ h2 { font-size: 17px; font-weight: 700; margin: 0 0 12px; }
 .s-block { color: var(--cat-danger); } .s-block .dot { background: var(--cat-danger); border-radius: 2px; }
 
 /* 首頁：最近一次 Agent 協作 */
-.collab { margin-bottom: 28px; display: flex; flex-direction: column; gap: 10px; align-items: flex-start; }
+.collab { margin-bottom: 28px; display: grid; gap: 18px; }
 .collab h2 { margin: 0; }
 .collab p { margin: 0; }
-.collab-line { list-style: none; margin: 4px 0; padding: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.collab-line li { padding: 5px 12px; border: 1px solid var(--line); border-radius: 999px; font-size: 14px; }
-.collab-line li.lead { font-weight: 600; }
-.collab-line li + li::before { content: "→"; margin: 0 8px 0 -2px; color: var(--mute); }
+.collab-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 14px; }
+.collab-head a { margin-left: auto; }
+/* 交辦樹：主管在左，虛線（同畫布的工具連線）分到每位下屬，下屬用的工具接在右邊 */
+.collab-tree { display: flex; align-items: center; }
+.collab-node { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(60px, 140px) 64px; align-items: center; gap: 12px;
+  padding: 10px 14px; background: var(--panel-2); border: 1px solid var(--line-strong); border-top: 3px solid var(--c); border-radius: 10px; }
+.collab-node b { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.collab-node.lead { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; flex: none; min-width: 168px;
+  box-shadow: 0 0 22px -8px var(--c); }
+.collab-node.lead small { color: var(--mute); font-size: 12px; }
+.collab-count { color: var(--c); font-weight: 600; font-variant-numeric: tabular-nums; }
+.collab-bar { height: 6px; border-radius: 999px; background: var(--line); overflow: hidden; }
+.collab-bar i { display: block; height: 100%; border-radius: inherit; background: var(--c); }
+.collab-time { color: var(--mute); font-size: 13px; text-align: right; font-variant-numeric: tabular-nums; }
+.collab-branches { position: relative; flex: 1; min-width: 0; list-style: none; margin: 0; padding: 0 0 0 52px; display: grid; gap: 12px; }
+.collab-branches::before { content: ""; position: absolute; left: 0; top: 50%; width: 26px; border-top: 2px dashed #2F6B5A; }
+.collab-branches > li { position: relative; display: flex; align-items: center; min-width: 0; }
+.collab-branches > li > .collab-node { flex: 0 1 460px; min-width: 0; }
+.collab-branches > li::before { content: ""; position: absolute; left: -26px; top: 50%; width: 26px; border-top: 2px dashed #2F6B5A; }
+.collab-branches > li::after { content: ""; position: absolute; left: -26px; top: -6px; bottom: -6px; border-left: 2px dashed #2F6B5A; }
+.collab-branches > li:first-child::after { top: 50%; }
+.collab-branches > li:last-child::after { bottom: 50%; }
+.collab-branches > li:only-child::after { display: none; }
+.collab-subs { position: relative; list-style: none; margin: 0; padding: 0 0 0 36px; display: flex; flex-wrap: wrap; gap: 8px; }
+.collab-subs::before { content: ""; position: absolute; left: 0; top: 50%; width: 36px; border-top: 2px dashed #2F6B5A; }
+.collab-subs li { display: flex; align-items: center; gap: 8px; padding: 6px 10px; font-size: 13px; background: var(--panel);
+  border: 1px solid var(--line-strong); border-left: 3px solid var(--c); border-radius: 8px; }
+.collab-subs b { font-weight: 500; }
+@media (max-width: 720px) {
+  .collab-tree { flex-direction: column; align-items: stretch; }
+  .collab-node.lead { min-width: 0; }
+  .collab-branches { padding: 14px 0 0 26px; }
+  .collab-branches::before { display: none; }
+  .collab-branches > li { flex-direction: column; align-items: stretch; gap: 8px; }
+  .collab-branches > li > .collab-node { flex: none; grid-template-columns: minmax(0, 1fr) auto 64px; }
+  .collab-branches > li > .collab-node .collab-bar { grid-column: 1 / -1; grid-row: 2; }
+  .collab-branches > li::before { left: -16px; top: 24px; width: 16px; }
+  .collab-branches > li::after { left: -16px; top: -14px; bottom: -6px; }
+  .collab-branches > li:first-child::after { top: -14px; }
+  .collab-branches > li:last-child::after { bottom: auto; height: 38px; }
+  .collab-branches > li:only-child::after { display: block; }
+  .collab-subs { padding-left: 18px; }
+  .collab-subs::before { left: 4px; top: -8px; bottom: 50%; width: 12px; border-top: none; border-left: 2px dashed #2F6B5A; border-bottom: 2px dashed #2F6B5A; }
+}
 .call-list section + section { margin-top: 12px; }
 .call-list h3 { margin: 0 0 4px; font-size: 14px; }
 .call-list ol { margin: 0; padding-left: 18px; display: grid; gap: 6px; font-size: 13px; }

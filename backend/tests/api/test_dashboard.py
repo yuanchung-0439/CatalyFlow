@@ -133,9 +133,9 @@ async def test_dashboard_summarizes_latest_collaboration(db):
     assert latest is not None and latest.run_id == new.id and latest.flow_name == "研究助理"
     assert [c.model_dump() for c in latest.calls] == [
         {"caller": "lead", "callee": "res", "caller_label": "研究主管", "callee_label": "查資料",
-         "count": 2, "elapsed_ms": 150},
+         "callee_type": "agent", "count": 2, "elapsed_ms": 150},
         {"caller": "lead", "callee": "wri", "caller_label": "研究主管", "callee_label": "Agent",
-         "count": 1, "elapsed_ms": 0},
+         "callee_type": "agent", "count": 1, "elapsed_ms": 0},
     ]
 
 

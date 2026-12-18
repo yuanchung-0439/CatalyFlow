@@ -50,43 +50,44 @@ describe("HomePage 儀表板", () => {
 });
 
 describe("最近一次 Agent 協作", () => {
-  it("首頁顯示最近一次 Agent 協作的時間軸", async () => {
-    vi.spyOn(api, "dashboard").mockResolvedValue({
-      ...base,
-      latest_collaboration: {
-        run_id: "r9",
-        flow_name: "研究助理",
-        started_at: "2026-12-18T02:00:00Z",
-        calls: [
-          { caller: "lead", callee: "res", caller_label: "研究主管", callee_label: "查資料 Agent", count: 2, elapsed_ms: 9000 },
-          { caller: "lead", callee: "wri", caller_label: "研究主管", callee_label: "寫稿 Agent", count: 1, elapsed_ms: 4000 },
-        ],
-      },
-    });
+  const call = (caller: string, callee: string, caller_label: string, callee_label: string, count: number, elapsed_ms: number, callee_type = "agent") =>
+    ({ caller, callee, caller_label, callee_label, callee_type, count, elapsed_ms });
+  const team = {
+    run_id: "r9",
+    flow_name: "研究助理",
+    started_at: "2026-12-18T02:00:00Z",
+    calls: [
+      call("lead", "res", "研究主管", "查資料 Agent", 2, 12000),
+      call("res", "docs", "查資料 Agent", "使用說明", 3, 1500, "knowledge"),
+      call("lead", "wri", "研究主管", "寫稿 Agent", 1, 6000),
+    ],
+  };
+  const card = async () =>
+    (await screen.findByRole("heading", { name: "最近一次 Agent 協作" })).closest(".collab") as HTMLElement;
+  const branches = (el: HTMLElement) =>
+    Array.from(el.querySelectorAll(".collab-branches > li")) as HTMLElement[];
+
+  it("首頁用交辦樹顯示主管把工作交給哪些下屬、各找幾次、花多久", async () => {
+    vi.spyOn(api, "dashboard").mockResolvedValue({ ...base, latest_collaboration: team });
     render(<MemoryRouter><HomePage /></MemoryRouter>);
-    const card = (await screen.findByRole("heading", { name: "最近一次 Agent 協作" })).closest(".collab") as HTMLElement;
-    const steps = within(card).getAllByRole("listitem").map((li) => li.textContent);
-    expect(steps).toEqual(["研究主管", "查資料 Agent ×2", "寫稿 Agent ×1"]);
-    expect(within(card).getByRole("link", { name: "查看這次執行" })).toHaveAttribute("href", "/runs/r9");
+    const el = await card();
+    expect(el.querySelector(".collab-node.lead")).toHaveTextContent("研究主管");
+    const [res, wri] = branches(el);
+    expect(branches(el)).toHaveLength(2);
+    expect(res.querySelector(".collab-node")).toHaveTextContent("查資料 Agent×212 秒");
+    expect(wri.querySelector(".collab-node")).toHaveTextContent("寫稿 Agent×16 秒");
+    // 耗時長條以最久的那位為滿格
+    expect((res.querySelector(".collab-bar i") as HTMLElement).style.width).toBe("100%");
+    expect((wri.querySelector(".collab-bar i") as HTMLElement).style.width).toBe("50%");
+    expect(within(el).getByRole("link", { name: "查看這次執行" })).toHaveAttribute("href", "/runs/r9");
   });
 
-  it("時間軸只列主管交辦的對象，不把下屬自己查的資料算成主管的", async () => {
-    vi.spyOn(api, "dashboard").mockResolvedValue({
-      ...base,
-      latest_collaboration: {
-        run_id: "r9",
-        flow_name: "研究助理",
-        started_at: "2026-12-18T02:00:00Z",
-        calls: [
-          { caller: "lead", callee: "res", caller_label: "研究主管", callee_label: "查資料 Agent", count: 1, elapsed_ms: 9000 },
-          { caller: "res", callee: "docs", caller_label: "查資料 Agent", callee_label: "使用說明", count: 1, elapsed_ms: 1000 },
-          { caller: "lead", callee: "wri", caller_label: "研究主管", callee_label: "寫稿 Agent", count: 1, elapsed_ms: 4000 },
-        ],
-      },
-    });
+  it("下屬自己查的資料畫在那位下屬底下，不算成主管交辦的", async () => {
+    vi.spyOn(api, "dashboard").mockResolvedValue({ ...base, latest_collaboration: team });
     render(<MemoryRouter><HomePage /></MemoryRouter>);
-    const card = (await screen.findByRole("heading", { name: "最近一次 Agent 協作" })).closest(".collab") as HTMLElement;
-    expect(within(card).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["研究主管", "查資料 Agent ×1", "寫稿 Agent ×1"]);
+    const [res, wri] = branches(await card());
+    expect(within(res).getByRole("list", { name: "查資料 Agent 用到的工具" })).toHaveTextContent("使用說明×3");
+    expect(within(wri).queryByRole("list")).toBeNull();
   });
 
   it("沒有協作紀錄時引導打開研究助理", async () => {

@@ -34,6 +34,7 @@ class CollaborationCall(BaseModel):
     callee: str
     caller_label: str
     callee_label: str
+    callee_type: str  # 被呼叫積木的類型（agent、knowledge、tool），首頁依類型上色
     count: int
     elapsed_ms: int
 
@@ -63,10 +64,12 @@ async def latest_collaboration(session: AsyncSession) -> LatestCollaboration | N
     if run_id is None:
         return None
     run, flow, version = (await session.execute(run_query().where(Run.id == run_id))).one()
+    blocks = version.spec.get("blocks", [])
     labels = {
         b["id"]: b.get("settings", {}).get("label") or BLOCKS[BlockType(b["type"])].label
-        for b in version.spec.get("blocks", [])
+        for b in blocks
     }
+    types = {b["id"]: b["type"] for b in blocks}
     calls = await session.scalars(
         select(RunCall).where(RunCall.run_id == run_id, counted)
         .order_by(RunCall.created_at, RunCall.seq)
@@ -77,7 +80,8 @@ async def latest_collaboration(session: AsyncSession) -> LatestCollaboration | N
         if key not in grouped:
             grouped[key] = CollaborationCall(
                 caller=key[0], callee=key[1], caller_label=labels.get(key[0], key[0]),
-                callee_label=labels.get(key[1], key[1]), count=0, elapsed_ms=0,
+                callee_label=labels.get(key[1], key[1]), callee_type=types.get(key[1], "tool"),
+                count=0, elapsed_ms=0,
             )
         grouped[key].count += 1
         grouped[key].elapsed_ms += call.elapsed_ms or 0
